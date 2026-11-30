@@ -73,7 +73,7 @@ export class DeliveryService {
 
   listDrivers(ctx: AuthContext) {
     return this.prisma.withContext(ctx, async (tx) => {
-      const rows = await tx.driver.findMany({ where: { tenantId: ctx.tenantId! }, orderBy: { name: 'asc' } });
+      const rows = await tx.driver.findMany({ where: { tenantId: ctx.tenantId! }, orderBy: { name: 'asc' }, include: { fleetVehicle: { select: { id: true, plate: true, description: true, active: true } } } });
       const open = await tx.deliveryRoute.groupBy({ by: ['driverId'], where: { tenantId: ctx.tenantId!, status: { in: ['PLANNED', 'IN_PROGRESS'] } }, _count: { _all: true } });
       const byDriver = new Map(open.map((o) => [o.driverId, o._count._all]));
       return rows.map((d) => ({ ...d, openRoutes: byDriver.get(d.id) ?? 0 }));
@@ -81,22 +81,31 @@ export class DeliveryService {
   }
 
   /** Cria o acesso (membro com o papel "Motorista") e o cadastro do motorista de uma vez. */
-  async createDriver(ctx: AuthContext, dto: { name: string; email: string; password: string; phone?: string; vehicle?: string; plate?: string; cpf?: string }) {
+  /** Valida o veículo da frota escolhido para o motorista e devolve os campos a gravar (vínculo + descrição/placa espelhadas). */
+  private async vehicleLink(tx: Tx, tenantId: string, vehicleId: string) {
+    const v = await tx.vehicle.findFirst({ where: { id: vehicleId, tenantId }, select: { id: true, plate: true, description: true, active: true } });
+    if (!v) throw new BadRequestException('Veículo não encontrado na frota.');
+    if (!v.active) throw new BadRequestException(`O veículo ${v.plate} está inativo.`);
+    return { vehicleId: v.id, vehicle: v.description, plate: v.plate };
+  }
+
+  async createDriver(ctx: AuthContext, dto: { name: string; email: string; password: string; phone?: string; vehicle?: string; plate?: string; vehicleId?: string | null; cpf?: string }) {
     const role = await this.prisma.withContext(ctx, (tx) => tx.role.findFirst({ where: { tenantId: ctx.tenantId!, key: 'driver' }, select: { id: true } }));
     if (!role) throw new ConflictException('O papel "Motorista" ainda não existe nesta empresa. Peça ao administrador para sincronizar os papéis do sistema.');
     const cpf = cpfOf(dto.cpf);
     return this.prisma.withContext(ctx, async (tx) => {
+      const link = dto.vehicleId ? await this.vehicleLink(tx, ctx.tenantId!, dto.vehicleId) : null;
       const member = await this.users.createMember(ctx, { name: dto.name, email: dto.email, password: dto.password, roleId: role.id }, tx);
       const d = await tx.driver.update({
         where: { tenantId_userId: { tenantId: ctx.tenantId!, userId: member.userId } },
-        data: { phone: dto.phone?.trim() || null, vehicle: dto.vehicle?.trim() || null, plate: dto.plate?.trim().toUpperCase() || null, cpf },
+        data: { phone: dto.phone?.trim() || null, vehicle: dto.vehicle?.trim() || null, plate: dto.plate?.trim().toUpperCase() || null, cpf, ...(link ?? {}) },
       });
       await this.audit.record(tx, ctx, { action: 'delivery.driver_created', entity: 'driver', entityId: d.id, metadata: { name: d.name, plate: d.plate } });
       return d;
     });
   }
 
-  updateDriver(ctx: AuthContext, id: string, dto: { name?: string; phone?: string; vehicle?: string; plate?: string; cpf?: string; active?: boolean }) {
+  updateDriver(ctx: AuthContext, id: string, dto: { name?: string; phone?: string; vehicle?: string; plate?: string; vehicleId?: string | null; cpf?: string; active?: boolean }) {
     return this.prisma.withContext(ctx, async (tx) => {
       const d = await tx.driver.findFirst({ where: { id, tenantId: ctx.tenantId! } });
       if (!d) throw new NotFoundException('Motorista não encontrado.');
@@ -105,9 +114,13 @@ export class DeliveryService {
         const open = await tx.deliveryRoute.count({ where: { tenantId: ctx.tenantId!, driverId: id, status: { in: ['PLANNED', 'IN_PROGRESS'] } } });
         if (open) throw new ConflictException('O motorista tem rota em aberto: conclua ou cancele antes de inativar.');
       }
+      // vehicleId: UUID vincula (e espelha descrição/placa); vazio/null desvincula; ausente não mexe.
+      const link = dto.vehicleId === undefined ? {}
+        : dto.vehicleId ? (dto.vehicleId === d.vehicleId ? {} : await this.vehicleLink(tx, ctx.tenantId!, dto.vehicleId))
+        : d.vehicleId ? { vehicleId: null, vehicle: null, plate: null } : {};
       const row = await tx.driver.update({
         where: { id },
-        data: { name: dto.name?.trim(), phone: dto.phone?.trim() || (dto.phone === '' ? null : undefined), vehicle: dto.vehicle?.trim() || (dto.vehicle === '' ? null : undefined), plate: dto.plate?.trim().toUpperCase() || (dto.plate === '' ? null : undefined), cpf: dto.cpf === undefined ? undefined : cpfOf(dto.cpf), active: dto.active },
+        data: { name: dto.name?.trim(), phone: dto.phone?.trim() || (dto.phone === '' ? null : undefined), vehicle: dto.vehicle?.trim() || (dto.vehicle === '' ? null : undefined), plate: dto.plate?.trim().toUpperCase() || (dto.plate === '' ? null : undefined), cpf: dto.cpf === undefined ? undefined : cpfOf(dto.cpf), active: dto.active, ...link },
       });
       await this.audit.record(tx, ctx, { action: 'delivery.driver_updated', entity: 'driver', entityId: id, metadata: { fields: Object.keys(dto) } });
       return row;
@@ -181,7 +194,7 @@ export class DeliveryService {
   async createRoute(ctx: AuthContext, dto: { routeDate: string; driverId: string; orderIds: string[]; notes?: string; autoSort?: boolean }) {
     if (new Set(dto.orderIds).size !== dto.orderIds.length) throw new BadRequestException('Pedido repetido na rota.');
     return this.prisma.withContext(ctx, async (tx) => {
-      const driver = await tx.driver.findFirst({ where: { id: dto.driverId, tenantId: ctx.tenantId!, active: true } });
+      const driver = await tx.driver.findFirst({ where: { id: dto.driverId, tenantId: ctx.tenantId!, active: true }, include: { fleetVehicle: { select: { id: true, active: true } } } });
       if (!driver) throw new BadRequestException('Motorista inválido ou inativo.');
       await this.requireDriverAccess(tx, ctx.tenantId!, driver.userId);
       const orders = await tx.salesOrder.findMany({ where: { id: { in: dto.orderIds }, tenantId: ctx.tenantId! }, include: { customer: true } });
@@ -190,9 +203,13 @@ export class DeliveryService {
       if (bad.length) throw new ConflictException(`Pedido(s) ${bad.map((o) => o.number).join(', ')} não estão prontos para entrega (precisam estar embalados ou expedidos).`);
       const rows = orders.map((o) => ({ ...o.customer, o, id: o.id })); // `id` por último: o do pedido, não o do cliente
       const ordered = dto.autoSort === false ? dto.orderIds.map((id) => rows.find((r) => r.id === id)!) : regionOrder(rows);
+      const routeDate = new Date(`${dto.routeDate}T00:00:00Z`);
+      // Usa o veículo vinculado ao motorista, se estiver ativo e livre nesse dia (pode ser trocado depois no card da frota).
+      const fv = driver.fleetVehicle;
+      const vehicleId = fv?.active && !(await tx.deliveryRoute.findFirst({ where: { tenantId: ctx.tenantId!, vehicleId: fv.id, routeDate, status: { in: ['PLANNED', 'IN_PROGRESS'] } }, select: { id: true } })) ? fv.id : null;
       const number = await this.settings.nextNumber(tx, ctx, 'delivery_route');
       const route = await tx.deliveryRoute.create({
-        data: { tenantId: ctx.tenantId!, number, routeDate: new Date(`${dto.routeDate}T00:00:00Z`), driverId: driver.id, notes: dto.notes?.trim() || null, createdById: ctx.userId },
+        data: { tenantId: ctx.tenantId!, number, routeDate, driverId: driver.id, vehicleId, notes: dto.notes?.trim() || null, createdById: ctx.userId },
       });
       try {
         await tx.deliveryStop.createMany({

@@ -10,7 +10,8 @@ import { routeMapUrl } from '@/lib/maps';
 import { useSession } from '@/lib/session';
 import { RouteFleetCard } from './fleet-card';
 
-interface Driver { id: string; name: string; phone: string | null; vehicle: string | null; plate: string | null; cpf: string | null; active: boolean; openRoutes: number }
+interface FleetVehicle { id: string; plate: string; description: string; active: boolean }
+interface Driver { id: string; name: string; phone: string | null; vehicle: string | null; plate: string | null; vehicleId: string | null; fleetVehicle: FleetVehicle | null; cpf: string | null; active: boolean; openRoutes: number }
 interface Eligible { id: string; number: number; status: string; total: string; customerName: string; customerPhone: string | null; address: string; zipCode: string | null; city: string | null; state: string | null; addressComplete: boolean; dispatchDate: string | null }
 interface Stop {
   id: string; sequence: number; status: 'PENDING' | 'DELIVERED' | 'FAILED' | 'CANCELLED'; salesOrderId: string; customerName: string; customerPhone: string | null; address: string;
@@ -35,6 +36,8 @@ export default function RotasPage() {
   const [filter, setFilter] = useState({ status: '', date: '' });
   const [panel, setPanel] = useState<'nova' | 'motorista' | null>(null);
   const [editingDriver, setEditingDriver] = useState<Driver | null>(null);
+  const [vehicles, setVehicles] = useState<FleetVehicle[]>([]);
+  const [driverVehicle, setDriverVehicle] = useState('');
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
@@ -52,6 +55,8 @@ export default function RotasPage() {
   const loadEligible = useCallback(() => api<Eligible[]>('/delivery/eligible-orders').then(setEligible).catch(() => undefined), []);
   useEffect(() => { loadRoutes(); }, [loadRoutes]);
   useEffect(() => { void loadDrivers(); void loadEligible(); }, [loadDrivers, loadEligible]);
+  useEffect(() => { api<FleetVehicle[]>('/fleet/vehicles').then(setVehicles).catch(() => undefined); }, []);
+  const editDriver = (d: Driver | null) => { setEditingDriver(d); setDriverVehicle(d?.vehicleId ?? ''); setPanel('motorista'); };
 
   const open = useCallback(async (id: string) => { setError(''); try { setDetail(await api<RouteDetail>(`/delivery/routes/${id}`)); } catch (e) { setError((e as Error).message); } }, []);
   const act = async (fn: () => Promise<unknown>, message?: string) => {
@@ -111,7 +116,7 @@ export default function RotasPage() {
       <PageHeader title="Rotas e entregas" description={<>Monte a rota do dia, ordene as paradas e acompanhe as entregas. O motorista confirma cada entrega pelo celular e <strong>precisa enviar a foto do canhoto assinado</strong>.</>} actions={<>
         <Link className="btn" href="/rotas/mapa"><MapPinned aria-hidden />Mapa ao vivo</Link>
         {manage && tab === 'rotas' ? <button className="btn primary" onClick={() => { setPanel('nova'); setPicked(new Set()); void loadEligible(); }}><Plus aria-hidden />Nova rota</button>
-          : manage && tab === 'motoristas' ? <button className="btn primary" onClick={() => { setEditingDriver(null); setPanel('motorista'); }}><Plus aria-hidden />Motorista</button> : undefined}
+          : manage && tab === 'motoristas' ? <button className="btn primary" onClick={() => editDriver(null)}><Plus aria-hidden />Motorista</button> : undefined}
       </>} />
       {error && <Alert kind="error">{error}</Alert>}
       {ok && <Alert kind="ok">{ok}</Alert>}
@@ -132,8 +137,15 @@ export default function RotasPage() {
                 {!editingDriver && <><div><label htmlFor="de">E-mail (login) *</label><input id="de" name="email" type="email" required /></div>
                 <div><label htmlFor="dp">Senha provisória * (mín. 10, com letras e números)</label><input id="dp" name="password" type="password" required minLength={10} autoComplete="new-password" /></div></>}
                 <div><label htmlFor="dt">Telefone</label><input id="dt" name="phone" inputMode="tel" defaultValue={editingDriver?.phone ?? ''} /></div>
-                <div><label htmlFor="dv">Veículo</label><input id="dv" name="vehicle" placeholder="Ex.: Fiorino" defaultValue={editingDriver?.vehicle ?? ''} /></div>
-                <div><label htmlFor="dl">Placa</label><input id="dl" name="plate" maxLength={10} defaultValue={editingDriver?.plate ?? ''} /></div>
+                <div><label htmlFor="dvf">Veículo da frota</label>
+                  <select id="dvf" name="vehicleId" value={driverVehicle} onChange={(e) => setDriverVehicle(e.target.value)}>
+                    <option value="">Nenhum (informar manualmente)</option>
+                    {vehicles.filter((v) => v.active || v.id === editingDriver?.vehicleId).map((v) => <option key={v.id} value={v.id}>{v.plate} — {v.description}{v.active ? '' : ' (inativo)'}</option>)}
+                  </select>
+                  <div className="muted" style={{ fontSize: '0.8rem' }}>{vehicles.some((v) => v.active) ? 'Usado automaticamente nas rotas deste motorista.' : <>Nenhum veículo ativo. Cadastre em <Link href="/frota">Frota</Link>.</>}</div>
+                </div>
+                {!driverVehicle && <><div><label htmlFor="dv">Veículo (texto)</label><input id="dv" name="vehicle" placeholder="Ex.: Fiorino" defaultValue={editingDriver?.vehicle ?? ''} /></div>
+                <div><label htmlFor="dl">Placa (texto)</label><input id="dl" name="plate" maxLength={10} defaultValue={editingDriver?.plate ?? ''} /></div></>}
                 <div><label htmlFor="dc">CPF (exigido no MDF-e)</label><input id="dc" name="cpf" inputMode="numeric" maxLength={14} placeholder="000.000.000-00" defaultValue={editingDriver?.cpf ?? ''} /></div>
               </div>
               <div className="row" style={{ marginTop: 12 }}><button className="btn primary" disabled={busy}>{editingDriver ? 'Salvar alterações' : 'Cadastrar'}</button><button type="button" className="btn" onClick={() => setPanel(null)}>Cancelar</button></div>
@@ -145,9 +157,9 @@ export default function RotasPage() {
                 <thead><tr><th>Motorista</th><th>Telefone</th><th>Veículo</th><th>CPF</th><th>Rotas em aberto</th><th>Situação</th><th /></tr></thead>
                 <tbody>{drivers.map((d) => (
                   <tr key={d.id} style={d.active ? undefined : { opacity: 0.55 }}>
-                    <td>{d.name}</td><td>{d.phone ? formatPhone(d.phone) : '—'}</td><td>{[d.vehicle, d.plate].filter(Boolean).join(' · ') || '—'}</td><td>{d.cpf ? `***.${d.cpf.slice(3, 6)}.${d.cpf.slice(6, 9)}-**` : <span className="badge warn">falta</span>}</td><td className="num">{d.openRoutes}</td>
+                    <td>{d.name}</td><td>{d.phone ? formatPhone(d.phone) : '—'}</td><td>{d.fleetVehicle ? <>{d.fleetVehicle.plate} · {d.fleetVehicle.description} <span className={`badge ${d.fleetVehicle.active ? 'brand' : 'warn'}`}>{d.fleetVehicle.active ? 'frota' : 'veículo inativo'}</span></> : [d.vehicle, d.plate].filter(Boolean).join(' · ') || '—'}</td><td>{d.cpf ? `***.${d.cpf.slice(3, 6)}.${d.cpf.slice(6, 9)}-**` : <span className="badge warn">falta</span>}</td><td className="num">{d.openRoutes}</td>
                     <td><span className={`badge ${d.active ? 'ok' : ''}`}>{d.active ? 'Ativo' : 'Inativo'}</span></td>
-                    <td className="actions">{manage && <button className="btn sm" disabled={busy} onClick={() => { setEditingDriver(d); setPanel('motorista'); }}>Editar</button>}{manage && <button className="btn sm" disabled={busy} onClick={() => act(() => api(`/delivery/drivers/${d.id}`, 'PUT', { active: !d.active }), d.active ? 'Motorista inativado.' : 'Motorista reativado.')}>{d.active ? 'Inativar' : 'Reativar'}</button>}</td>
+                    <td className="actions">{manage && <button className="btn sm" disabled={busy} onClick={() => editDriver(d)}>Editar</button>}{manage && <button className="btn sm" disabled={busy} onClick={() => act(() => api(`/delivery/drivers/${d.id}`, 'PUT', { active: !d.active }), d.active ? 'Motorista inativado.' : 'Motorista reativado.')}>{d.active ? 'Inativar' : 'Reativar'}</button>}</td>
                   </tr>
                 ))}</tbody>
               </table></div>
@@ -165,6 +177,7 @@ export default function RotasPage() {
                 <div><label htmlFor="rd">Data da rota</label><input id="rd" type="date" value={newRoute.date} onChange={(e) => setNewRoute({ ...newRoute, date: e.target.value })} /></div>
                 <div><label htmlFor="rm">Motorista *</label>
                   <select id="rm" value={newRoute.driverId} onChange={(e) => setNewRoute({ ...newRoute, driverId: e.target.value })}><option value="">Selecione…</option>{activeDrivers.map((d) => <option key={d.id} value={d.id}>{d.name}{d.plate ? ` — ${d.plate}` : ''}</option>)}</select>
+                  {(() => { const fv = activeDrivers.find((d) => d.id === newRoute.driverId)?.fleetVehicle; return fv ? <div className="muted" style={{ fontSize: '0.8rem' }}>{fv.active ? <>Veículo: <strong>{fv.plate}</strong> — {fv.description} (atribuído automaticamente se estiver livre nesse dia)</> : <>O veículo {fv.plate} vinculado está inativo; escolha outro depois de criar a rota.</>}</div> : null; })()}
                   {activeDrivers.length === 0 && <div className="muted" style={{ fontSize: '0.8rem' }}>Cadastre um motorista na aba “Motoristas”.</div>}
                 </div>
                 <div style={{ gridColumn: '1 / -1' }}><label htmlFor="rn">Observação</label><input id="rn" value={newRoute.notes} onChange={(e) => setNewRoute({ ...newRoute, notes: e.target.value })} maxLength={500} /></div>

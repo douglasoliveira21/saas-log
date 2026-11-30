@@ -175,23 +175,23 @@ model Tenant {
 /// Configuração bancária por tenant. Segredos ficam cifrados pela aplicação;
 /// nunca são retornados pela API depois de salvos.
 model BankIntegration {
-  id                    String   @id @default(uuid()) @db.Uuid
-  tenantId              String   @unique @map("tenant_id") @db.Uuid
-  provider              String   // SICOOB (outros provedores serão adicionados)
-  environment           String   @default("SANDBOX") // SANDBOX | PRODUCTION
-  clientIdEnc           String?  @map("client_id_enc")
-  clientSecretEnc       String?  @map("client_secret_enc")
-  certificateEnc        String?  @map("certificate_enc")
-  certificatePasswordEnc String? @map("certificate_password_enc")
-  cooperative           String?
-  agency                String?
-  accountNumber         String?  @map("account_number")
-  wallet                String?
-  pixKey                String?  @map("pix_key")
-  webhookRegisteredAt   DateTime? @map("webhook_registered_at")
-  enabled               Boolean  @default(false)
-  createdAt             DateTime @default(now()) @map("created_at")
-  updatedAt             DateTime @updatedAt @map("updated_at")
+  id                     String    @id @default(uuid()) @db.Uuid
+  tenantId               String    @unique @map("tenant_id") @db.Uuid
+  provider               String // SICOOB (outros provedores serão adicionados)
+  environment            String    @default("SANDBOX") // SANDBOX | PRODUCTION
+  clientIdEnc            String?   @map("client_id_enc")
+  clientSecretEnc        String?   @map("client_secret_enc")
+  certificateEnc         String?   @map("certificate_enc")
+  certificatePasswordEnc String?   @map("certificate_password_enc")
+  cooperative            String?
+  agency                 String?
+  accountNumber          String?   @map("account_number")
+  wallet                 String?
+  pixKey                 String?   @map("pix_key")
+  webhookRegisteredAt    DateTime? @map("webhook_registered_at")
+  enabled                Boolean   @default(false)
+  createdAt              DateTime  @default(now()) @map("created_at")
+  updatedAt              DateTime  @updatedAt @map("updated_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id])
 
@@ -200,19 +200,19 @@ model BankIntegration {
 
 /// Uma execução de migração. Guarda somente resumo e erros; o CSV original não é persistido.
 model MigrationRun {
-  id         String   @id @default(uuid()) @db.Uuid
-  tenantId   String   @map("tenant_id") @db.Uuid
-  entity     String
-  fileName   String?  @map("file_name")
-  dryRun     Boolean  @default(true) @map("dry_run")
-  status     String
-  totalRows  Int      @default(0) @map("total_rows")
-  created    Int      @default(0)
-  updated    Int      @default(0)
-  rejected   Int      @default(0)
-  errors     Json     @default("[]")
-  createdById String? @map("created_by_id") @db.Uuid
-  createdAt  DateTime @default(now()) @map("created_at")
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  entity      String
+  fileName    String?  @map("file_name")
+  dryRun      Boolean  @default(true) @map("dry_run")
+  status      String
+  totalRows   Int      @default(0) @map("total_rows")
+  created     Int      @default(0)
+  updated     Int      @default(0)
+  rejected    Int      @default(0)
+  errors      Json     @default("[]")
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id])
 
@@ -224,15 +224,15 @@ model MigrationRun {
 /// Histórico vindo de outro ERP que não pode ser convertido com segurança em lançamentos vivos.
 /// Mantém a origem consultável sem alterar estoque, fiscal ou financeiro atual.
 model LegacyImportRecord {
-  id         String   @id @default(uuid()) @db.Uuid
-  tenantId   String   @map("tenant_id") @db.Uuid
-  externalId String   @map("external_id")
-  kind       String
-  occurredAt DateTime? @map("occurred_at")
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  externalId  String    @map("external_id")
+  kind        String
+  occurredAt  DateTime? @map("occurred_at")
   description String?
-  amount     Decimal? @db.Decimal(14, 2)
-  payload    Json
-  createdAt  DateTime @default(now()) @map("created_at")
+  amount      Decimal?  @db.Decimal(14, 2)
+  payload     Json
+  createdAt   DateTime  @default(now()) @map("created_at")
 
   tenant Tenant @relation(fields: [tenantId], references: [id])
 
@@ -526,10 +526,10 @@ model Product {
   fiscalDocumentItems FiscalDocumentItem[]
   images              ProductImage[]
   channelItems        ChannelItem[]
-  quoteItems QuoteItem[]
-  rfqItems RfqItem[]
-  stockLots StockLot[]
-  locationItems StockLocationItem[]
+  quoteItems          QuoteItem[]
+  rfqItems            RfqItem[]
+  stockLots           StockLot[]
+  locationItems       StockLocationItem[]
 
   @@unique([tenantId, sku])
   @@unique([tenantId, barcode])
@@ -558,7 +558,7 @@ model Supplier {
   products        ProductSupplier[]
   purchaseOrders  PurchaseOrder[]
   fiscalDocuments FiscalDocument[]
-  rfqSuppliers RfqSupplier[]
+  rfqSuppliers    RfqSupplier[]
 
   @@unique([tenantId, document])
   @@unique([tenantId, id])
@@ -775,65 +775,64 @@ model DocumentCounter {
 }
 
 model Customer {
-  id                String       @id @default(uuid()) @db.Uuid
-  tenantId          String       @map("tenant_id") @db.Uuid
-  kind              CustomerKind
-  name              String
-  document          String?
-  stateRegistration String?      @map("state_registration")
-  email             String?
-  phone             String?
+  id                 String       @id @default(uuid()) @db.Uuid
+  tenantId           String       @map("tenant_id") @db.Uuid
+  kind               CustomerKind
+  name               String
+  document           String?
+  stateRegistration  String?      @map("state_registration")
+  email              String?
+  phone              String?
   /// Cliente que pediu para não receber avisos automáticos (e-mail/WhatsApp).
   /// Tabela de preço padrão deste cliente nas vendas: RETAIL (varejo) ou WHOLESALE (atacado).
-  priceTable        String       @default("RETAIL") @map("price_table")
+  priceTable         String       @default("RETAIL") @map("price_table")
   /// Carteira de clientes: vendedor responsável por este cliente.
-  salespersonId     String?      @map("salesperson_id") @db.Uuid
-  notifyOptOut      Boolean      @default(false) @map("notify_opt_out")
-  zipCode           String?      @map("zip_code")
-  street            String?
-  number            String?
-  district          String?
-  city              String?
-  state             String?      @db.Char(2)
-  ibgeCode          String?      @map("ibge_code")
-  active            Boolean      @default(true)
+  salespersonId      String?      @map("salesperson_id") @db.Uuid
+  notifyOptOut       Boolean      @default(false) @map("notify_opt_out")
+  zipCode            String?      @map("zip_code")
+  street             String?
+  number             String?
+  district           String?
+  city               String?
+  state              String?      @db.Char(2)
+  ibgeCode           String?      @map("ibge_code")
+  active             Boolean      @default(true)
   /// Liberação manual do bloqueio por inadimplência (vale até a data informada).
-  blockReleasedUntil  DateTime?  @map("block_released_until")
-  blockReleaseReason  String?    @map("block_release_reason")
-  blockReleasedById   String?    @map("block_released_by_id") @db.Uuid
+  blockReleasedUntil DateTime?    @map("block_released_until")
+  blockReleaseReason String?      @map("block_release_reason")
+  blockReleasedById  String?      @map("block_released_by_id") @db.Uuid
   /// Limite de crédito para vendas a prazo (boleto, cheque); nulo = sem controle.
-  creditLimit       Decimal?     @map("credit_limit") @db.Decimal(14, 2)
-  creditApproved    Boolean      @default(false) @map("credit_approved")
+  creditLimit        Decimal?     @map("credit_limit") @db.Decimal(14, 2)
+  creditApproved     Boolean      @default(false) @map("credit_approved")
   /// Validade mínima (dias restantes) dos lotes entregues a este cliente; nulo = qualquer lote dentro da validade.
-  minShelfLifeDays  Int?         @map("min_shelf_life_days")
-  createdAt         DateTime     @default(now()) @map("created_at")
-  updatedAt         DateTime     @updatedAt @map("updated_at")
+  minShelfLifeDays   Int?         @map("min_shelf_life_days")
+  createdAt          DateTime     @default(now()) @map("created_at")
+  updatedAt          DateTime     @updatedAt @map("updated_at")
 
-  tenant Tenant       @relation(fields: [tenantId], references: [id])
-  orders SalesOrder[]
-  negotiations Negotiation[]
-  quotes Quote[]
-  dueRules PaymentDueRule[]
+  tenant         Tenant           @relation(fields: [tenantId], references: [id])
+  orders         SalesOrder[]
+  negotiations   Negotiation[]
+  quotes         Quote[]
+  dueRules       PaymentDueRule[]
+  portfolioOwner Salesperson?     @relation("CustomerPortfolio", fields: [tenantId, salespersonId], references: [tenantId, id])
 
   @@unique([tenantId, document])
   @@unique([tenantId, id])
-  portfolioOwner Salesperson? @relation("CustomerPortfolio", fields: [tenantId, salespersonId], references: [tenantId, id])
-
   @@map("customers")
 }
 
 model Salesperson {
-  portfolio Customer[] @relation("CustomerPortfolio")
-  id           String   @id @default(uuid()) @db.Uuid
-  tenantId     String   @map("tenant_id") @db.Uuid
+  portfolio    Customer[] @relation("CustomerPortfolio")
+  id           String     @id @default(uuid()) @db.Uuid
+  tenantId     String     @map("tenant_id") @db.Uuid
   name         String
   email        String?
   phone        String?
-  userId       String?  @map("user_id") @db.Uuid
-  employment   String   @default("EMPLOYEE")
-  supervisorId String?  @map("supervisor_id") @db.Uuid
-  active       Boolean  @default(true)
-  createdAt    DateTime @default(now()) @map("created_at")
+  userId       String?    @map("user_id") @db.Uuid
+  employment   String     @default("EMPLOYEE")
+  supervisorId String?    @map("supervisor_id") @db.Uuid
+  active       Boolean    @default(true)
+  createdAt    DateTime   @default(now()) @map("created_at")
 
   tenant      Tenant            @relation(fields: [tenantId], references: [id])
   orders      SalesOrder[]
@@ -896,60 +895,60 @@ model PaymentDueRule {
 }
 
 model SalesOrder {
-  id             String       @id @default(uuid()) @db.Uuid
-  tenantId       String       @map("tenant_id") @db.Uuid
-  number         Int
-  customerId     String       @map("customer_id") @db.Uuid
-  salespersonId  String?      @map("salesperson_id") @db.Uuid
-  warehouseId    String       @map("warehouse_id") @db.Uuid
-  channel        SalesChannel @default(DIRECT)
-  fiscalDocType  FiscalDocChoice @default(NONE) @map("fiscal_doc_type")
+  id                          String                @id @default(uuid()) @db.Uuid
+  tenantId                    String                @map("tenant_id") @db.Uuid
+  number                      Int
+  customerId                  String                @map("customer_id") @db.Uuid
+  salespersonId               String?               @map("salesperson_id") @db.Uuid
+  warehouseId                 String                @map("warehouse_id") @db.Uuid
+  channel                     SalesChannel          @default(DIRECT)
+  fiscalDocType               FiscalDocChoice       @default(NONE) @map("fiscal_doc_type")
   /// Data prevista de saída (vendas fora de marketplace, com horário de corte configurado), definida na confirmação.
-  dispatchDate   DateTime?    @map("dispatch_date") @db.Date
+  dispatchDate                DateTime?             @map("dispatch_date") @db.Date
   /// Verdadeiro quando a saída ficou para depois do dia da venda (passou do corte ou caiu em fim de semana).
-  dispatchDeferred Boolean    @default(false) @map("dispatch_deferred")
-  customerType   CustomerPurchaseType? @map("customer_type")
+  dispatchDeferred            Boolean               @default(false) @map("dispatch_deferred")
+  customerType                CustomerPurchaseType? @map("customer_type")
   /// Forma de pagamento: CASH | PIX | DEBIT | CREDIT | BOLETO | CHECK | OTHER. Boleto exige parcelas e 1º vencimento; ao confirmar, gera as contas a receber.
-  paymentMethod  String?      @map("payment_method")
+  paymentMethod               String?               @map("payment_method")
   /// Tabela de preço usada nesta venda: RETAIL (varejo) ou WHOLESALE (atacado).
-  priceTable     String       @default("RETAIL") @map("price_table")
-  installmentCount Int        @default(1) @map("installment_count")
-  firstDueDate   DateTime?    @map("first_due_date") @db.Date
-  installmentIntervalDays Int @default(30) @map("installment_interval_days")
+  priceTable                  String                @default("RETAIL") @map("price_table")
+  installmentCount            Int                   @default(1) @map("installment_count")
+  firstDueDate                DateTime?             @map("first_due_date") @db.Date
+  installmentIntervalDays     Int                   @default(30) @map("installment_interval_days")
   /// Dia fixo do mês das parcelas (regra de vencimento); nulo = parcelas a cada `installmentIntervalDays` dias.
-  dueDay         Int?         @map("due_day")
-  paymentTermId  String?      @map("payment_term_id") @db.Uuid
-  paymentTermName String?     @map("payment_term_name")
-  paymentOffsets Int[]        @default([]) @map("payment_offsets")
+  dueDay                      Int?                  @map("due_day")
+  paymentTermId               String?               @map("payment_term_id") @db.Uuid
+  paymentTermName             String?               @map("payment_term_name")
+  paymentOffsets              Int[]                 @default([]) @map("payment_offsets")
   /// Identificador do app de venda em campo (idempotência do envio offline).
-  clientRef      String?      @map("client_ref")
-  status         OrderStatus  @default(DRAFT)
-  subtotal       Decimal      @default(0) @db.Decimal(14, 2)
-  discountTotal  Decimal      @default(0) @map("discount_total") @db.Decimal(14, 2)
-  shipping       Decimal      @default(0) @db.Decimal(14, 2)
-  total          Decimal      @default(0) @db.Decimal(14, 2)
-  notes          String?
-  approvalReason String?      @map("approval_reason")
-  cancelReason   String?      @map("cancel_reason")
-  externalSource String?      @map("external_source")
-  externalRef    String?      @map("external_ref")
-  createdById    String?      @map("created_by_id") @db.Uuid
-  approvedById   String?      @map("approved_by_id") @db.Uuid
-  confirmedAt    DateTime?    @map("confirmed_at")
+  clientRef                   String?               @map("client_ref")
+  status                      OrderStatus           @default(DRAFT)
+  subtotal                    Decimal               @default(0) @db.Decimal(14, 2)
+  discountTotal               Decimal               @default(0) @map("discount_total") @db.Decimal(14, 2)
+  shipping                    Decimal               @default(0) @db.Decimal(14, 2)
+  total                       Decimal               @default(0) @db.Decimal(14, 2)
+  notes                       String?
+  approvalReason              String?               @map("approval_reason")
+  cancelReason                String?               @map("cancel_reason")
+  externalSource              String?               @map("external_source")
+  externalRef                 String?               @map("external_ref")
+  createdById                 String?               @map("created_by_id") @db.Uuid
+  approvedById                String?               @map("approved_by_id") @db.Uuid
+  confirmedAt                 DateTime?             @map("confirmed_at")
   /// Expedição: quando e por quem a separação começou e o pedido foi embalado; urgência e observação da expedição.
-  pickingStartedAt DateTime?  @map("picking_started_at")
-  pickingById    String?      @map("picking_by_id") @db.Uuid
-  packedAt       DateTime?    @map("packed_at")
-  packedById     String?      @map("packed_by_id") @db.Uuid
-  rush           Boolean      @default(false)
-  rushReason     String?      @map("rush_reason")
-  fulfillmentNote String?     @map("fulfillment_note")
-  shippedAt      DateTime?    @map("shipped_at")
-  deliveredAt    DateTime?    @map("delivered_at")
-  cancelledAt    DateTime?    @map("cancelled_at")
-  fiscalCancellationStartedAt DateTime? @map("fiscal_cancellation_started_at")
-  createdAt      DateTime     @default(now()) @map("created_at")
-  updatedAt      DateTime     @updatedAt @map("updated_at")
+  pickingStartedAt            DateTime?             @map("picking_started_at")
+  pickingById                 String?               @map("picking_by_id") @db.Uuid
+  packedAt                    DateTime?             @map("packed_at")
+  packedById                  String?               @map("packed_by_id") @db.Uuid
+  rush                        Boolean               @default(false)
+  rushReason                  String?               @map("rush_reason")
+  fulfillmentNote             String?               @map("fulfillment_note")
+  shippedAt                   DateTime?             @map("shipped_at")
+  deliveredAt                 DateTime?             @map("delivered_at")
+  cancelledAt                 DateTime?             @map("cancelled_at")
+  fiscalCancellationStartedAt DateTime?             @map("fiscal_cancellation_started_at")
+  createdAt                   DateTime              @default(now()) @map("created_at")
+  updatedAt                   DateTime              @updatedAt @map("updated_at")
 
   tenant          Tenant            @relation(fields: [tenantId], references: [id])
   customer        Customer          @relation(fields: [tenantId, customerId], references: [tenantId, id])
@@ -1160,25 +1159,25 @@ enum WebhookStatus {
 
 // Credenciais (tokens) ficam somente em credentials_enc: AES-256-GCM com chave derivada por tenant.
 model MarketplaceConnection {
-  id                String           @id @default(uuid()) @db.Uuid
-  tenantId          String           @map("tenant_id") @db.Uuid
-  provider          String
-  label             String
-  status            ConnectionStatus @default(NOT_CONNECTED)
-  externalAccountId String?          @map("external_account_id")
-  warehouseId       String?          @map("warehouse_id") @db.Uuid
-  config            Json             @default("{}")
-  credentialsEnc    String?          @map("credentials_enc")
-  webhookSecretEnc  String?          @map("webhook_secret_enc")
-  oauthNonce        String?          @map("oauth_nonce")
-  tokenExpiresAt    DateTime?        @map("token_expires_at")
-  tokenRefreshStartedAt DateTime?    @map("token_refresh_started_at")
-  testedAt          DateTime?        @map("tested_at")
-  lastSyncAt        DateTime?        @map("last_sync_at")
-  lastError         String?          @map("last_error")
-  createdById       String?          @map("created_by_id") @db.Uuid
-  createdAt         DateTime         @default(now()) @map("created_at")
-  updatedAt         DateTime         @updatedAt @map("updated_at")
+  id                    String           @id @default(uuid()) @db.Uuid
+  tenantId              String           @map("tenant_id") @db.Uuid
+  provider              String
+  label                 String
+  status                ConnectionStatus @default(NOT_CONNECTED)
+  externalAccountId     String?          @map("external_account_id")
+  warehouseId           String?          @map("warehouse_id") @db.Uuid
+  config                Json             @default("{}")
+  credentialsEnc        String?          @map("credentials_enc")
+  webhookSecretEnc      String?          @map("webhook_secret_enc")
+  oauthNonce            String?          @map("oauth_nonce")
+  tokenExpiresAt        DateTime?        @map("token_expires_at")
+  tokenRefreshStartedAt DateTime?        @map("token_refresh_started_at")
+  testedAt              DateTime?        @map("tested_at")
+  lastSyncAt            DateTime?        @map("last_sync_at")
+  lastError             String?          @map("last_error")
+  createdById           String?          @map("created_by_id") @db.Uuid
+  createdAt             DateTime         @default(now()) @map("created_at")
+  updatedAt             DateTime         @updatedAt @map("updated_at")
 
   tenant                  Tenant                   @relation(fields: [tenantId], references: [id])
   warehouse               Warehouse?               @relation(fields: [tenantId, warehouseId], references: [tenantId, id])
@@ -1447,7 +1446,9 @@ model FiscalDocument {
   purpose         String    @default("NORMAL")
   refDocumentId   String?   @map("ref_document_id") @db.Uuid
   returnId        String?   @map("return_id") @db.Uuid
-  /** NFC-e dividida pelo limite de valor do cupom: "cupom N de M" do mesmo pedido. */
+  /**
+   * NFC-e dividida pelo limite de valor do cupom: "cupom N de M" do mesmo pedido.
+   */
   splitIndex      Int?      @map("split_index")
   splitTotal      Int?      @map("split_total")
   calculationId   String?   @map("calculation_id") @db.Uuid
@@ -1619,7 +1620,7 @@ model FinancialCategory {
   active    Boolean  @default(true)
   createdAt DateTime @default(now()) @map("created_at")
 
-  titles FinancialTitle[]
+  titles      FinancialTitle[]
   budgetLines BudgetLine[]
 
   @@unique([tenantId, name])
@@ -1674,9 +1675,9 @@ model FinancialTitle {
   createdAt        DateTime  @default(now()) @map("created_at")
   updatedAt        DateTime  @updatedAt @map("updated_at")
 
-  category    FinancialCategory?    @relation(fields: [tenantId, categoryId], references: [tenantId, id])
-  costCenter  CostCenter?           @relation(fields: [tenantId, costCenterId], references: [tenantId, id])
-  settlements FinancialSettlement[]
+  category         FinancialCategory?    @relation(fields: [tenantId, categoryId], references: [tenantId, id])
+  costCenter       CostCenter?           @relation(fields: [tenantId, costCenterId], references: [tenantId, id])
+  settlements      FinancialSettlement[]
   negotiationLinks NegotiationTitle[]
 
   @@unique([tenantId, origin, originRef])
@@ -1956,46 +1957,50 @@ model Driver {
   phone     String?
   vehicle   String?
   plate     String?
+  /// Veículo da frota vinculado ao motorista (sugerido ao montar a rota).
+  vehicleId String?  @map("vehicle_id") @db.Uuid
   cpf       String?
   active    Boolean  @default(true)
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
-  routes DeliveryRoute[]
-  position   DriverPosition?
-  trackPoints DriverTrackPoint[]
-  trackTokens DriverTrackToken[]
+  fleetVehicle Vehicle?           @relation(fields: [tenantId, vehicleId], references: [tenantId, id])
+  routes       DeliveryRoute[]
+  position     DriverPosition?
+  trackPoints  DriverTrackPoint[]
+  trackTokens  DriverTrackToken[]
 
   @@unique([tenantId, userId])
   @@unique([tenantId, id])
+  @@index([tenantId, vehicleId])
   @@map("drivers")
 }
 
 model DeliveryRoute {
-  id           String    @id @default(uuid()) @db.Uuid
-  tenantId     String    @map("tenant_id") @db.Uuid
-  number       Int
-  routeDate    DateTime  @map("route_date") @db.Date
-  driverId     String    @map("driver_id") @db.Uuid
-  vehicleId    String?   @map("vehicle_id") @db.Uuid
-  status       String    @default("PLANNED") // PLANNED | IN_PROGRESS | COMPLETED | CANCELLED
-  notes        String?
-  startedAt    DateTime? @map("started_at")
-  finishedAt   DateTime? @map("finished_at")
-  cancelledAt  DateTime? @map("cancelled_at")
-  cancelReason String?   @map("cancel_reason")
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  number        Int
+  routeDate     DateTime  @map("route_date") @db.Date
+  driverId      String    @map("driver_id") @db.Uuid
+  vehicleId     String?   @map("vehicle_id") @db.Uuid
+  status        String    @default("PLANNED") // PLANNED | IN_PROGRESS | COMPLETED | CANCELLED
+  notes         String?
+  startedAt     DateTime? @map("started_at")
+  finishedAt    DateTime? @map("finished_at")
+  cancelledAt   DateTime? @map("cancelled_at")
+  cancelReason  String?   @map("cancel_reason")
   /// Trajeto planejado [[lat,lng],...] (OpenRouteService), distância/tempo e quando foi calculado. Sem chave do serviço fica vazio.
-  planGeometry Json?     @map("plan_geometry")
-  planDistanceM Int?     @map("plan_distance_m")
-  planDurationS Int?     @map("plan_duration_s")
-  plannedAt    DateTime? @map("planned_at")
-  createdById  String?   @map("created_by_id") @db.Uuid
-  createdAt    DateTime  @default(now()) @map("created_at")
-  updatedAt    DateTime  @updatedAt @map("updated_at")
+  planGeometry  Json?     @map("plan_geometry")
+  planDistanceM Int?      @map("plan_distance_m")
+  planDurationS Int?      @map("plan_duration_s")
+  plannedAt     DateTime? @map("planned_at")
+  createdById   String?   @map("created_by_id") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
 
-  driver Driver         @relation(fields: [tenantId, driverId], references: [tenantId, id])
-  vehicle Vehicle? @relation(fields: [tenantId, vehicleId], references: [tenantId, id])
-  stops  DeliveryStop[]
+  driver  Driver         @relation(fields: [tenantId, driverId], references: [tenantId, id])
+  vehicle Vehicle?       @relation(fields: [tenantId, vehicleId], references: [tenantId, id])
+  stops   DeliveryStop[]
 
   @@unique([tenantId, number])
   @@unique([tenantId, id])
@@ -2106,25 +2111,25 @@ model FiscalProviderCredential {
 
 /// Negociação de dívida de cliente inadimplente: junta títulos vencidos em novas parcelas (boleto), com juros, multa e desconto.
 model Negotiation {
-  id            String   @id @default(uuid()) @db.Uuid
-  tenantId      String   @map("tenant_id") @db.Uuid
-  number        Int
-  customerId    String   @map("customer_id") @db.Uuid
-  status        String   @default("ACTIVE") // ACTIVE | CANCELLED
-  originalAmount Decimal @map("original_amount") @db.Decimal(14, 2)
-  interest      Decimal  @default(0) @db.Decimal(14, 2)
-  fine          Decimal  @default(0) @db.Decimal(14, 2)
-  discount      Decimal  @default(0) @db.Decimal(14, 2)
-  totalAmount   Decimal  @map("total_amount") @db.Decimal(14, 2)
-  downPayment   Decimal  @default(0) @map("down_payment") @db.Decimal(14, 2)
-  installments  Int
-  firstDueDate  DateTime @map("first_due_date") @db.Date
-  intervalDays  Int      @default(30) @map("interval_days")
-  notes         String?
-  cancelReason  String?  @map("cancel_reason")
-  cancelledAt   DateTime? @map("cancelled_at")
-  createdById   String?  @map("created_by_id") @db.Uuid
-  createdAt     DateTime @default(now()) @map("created_at")
+  id             String    @id @default(uuid()) @db.Uuid
+  tenantId       String    @map("tenant_id") @db.Uuid
+  number         Int
+  customerId     String    @map("customer_id") @db.Uuid
+  status         String    @default("ACTIVE") // ACTIVE | CANCELLED
+  originalAmount Decimal   @map("original_amount") @db.Decimal(14, 2)
+  interest       Decimal   @default(0) @db.Decimal(14, 2)
+  fine           Decimal   @default(0) @db.Decimal(14, 2)
+  discount       Decimal   @default(0) @db.Decimal(14, 2)
+  totalAmount    Decimal   @map("total_amount") @db.Decimal(14, 2)
+  downPayment    Decimal   @default(0) @map("down_payment") @db.Decimal(14, 2)
+  installments   Int
+  firstDueDate   DateTime  @map("first_due_date") @db.Date
+  intervalDays   Int       @default(30) @map("interval_days")
+  notes          String?
+  cancelReason   String?   @map("cancel_reason")
+  cancelledAt    DateTime? @map("cancelled_at")
+  createdById    String?   @map("created_by_id") @db.Uuid
+  createdAt      DateTime  @default(now()) @map("created_at")
 
   customer Customer           @relation(fields: [tenantId, customerId], references: [tenantId, id])
   titles   NegotiationTitle[]
@@ -2137,13 +2142,13 @@ model Negotiation {
 
 /// Título vencido que entrou na negociação (o original é cancelado e volta a abrir se a negociação for desfeita).
 model NegotiationTitle {
-  id             String   @id @default(uuid()) @db.Uuid
-  tenantId       String   @map("tenant_id") @db.Uuid
-  negotiationId  String   @map("negotiation_id") @db.Uuid
-  titleId        String   @map("title_id") @db.Uuid
-  amount         Decimal  @db.Decimal(14, 2)
-  dueDate        DateTime @map("due_date")
-  createdAt      DateTime @default(now()) @map("created_at")
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  negotiationId String   @map("negotiation_id") @db.Uuid
+  titleId       String   @map("title_id") @db.Uuid
+  amount        Decimal  @db.Decimal(14, 2)
+  dueDate       DateTime @map("due_date")
+  createdAt     DateTime @default(now()) @map("created_at")
 
   negotiation Negotiation    @relation(fields: [tenantId, negotiationId], references: [tenantId, id])
   title       FinancialTitle @relation(fields: [tenantId, titleId], references: [tenantId, id])
@@ -2236,19 +2241,19 @@ model QuoteItem {
 
 /// Lote de um produto em um depósito (quantidade física e validade). Só existe para produtos com controle de lote.
 model StockLot {
-  id         String    @id @default(uuid()) @db.Uuid
-  tenantId   String    @map("tenant_id") @db.Uuid
-  productId  String    @map("product_id") @db.Uuid
-  warehouseId String   @map("warehouse_id") @db.Uuid
-  code       String
-  expiresAt  DateTime? @map("expires_at") @db.Date
-  onHand     Int       @default(0) @map("on_hand")
-  receivedAt DateTime  @default(now()) @map("received_at")
-  createdAt  DateTime  @default(now()) @map("created_at")
+  id          String    @id @default(uuid()) @db.Uuid
+  tenantId    String    @map("tenant_id") @db.Uuid
+  productId   String    @map("product_id") @db.Uuid
+  warehouseId String    @map("warehouse_id") @db.Uuid
+  code        String
+  expiresAt   DateTime? @map("expires_at") @db.Date
+  onHand      Int       @default(0) @map("on_hand")
+  receivedAt  DateTime  @default(now()) @map("received_at")
+  createdAt   DateTime  @default(now()) @map("created_at")
 
-  product   Product   @relation(fields: [tenantId, productId], references: [tenantId, id])
-  warehouse Warehouse @relation(fields: [tenantId, warehouseId], references: [tenantId, id])
-  movements StockLotMovement[]
+  product       Product             @relation(fields: [tenantId, productId], references: [tenantId, id])
+  warehouse     Warehouse           @relation(fields: [tenantId, warehouseId], references: [tenantId, id])
+  movements     StockLotMovement[]
   locationItems StockLocationItem[]
 
   @@unique([tenantId, productId, warehouseId, code])
@@ -2283,7 +2288,7 @@ model WarehouseLocation {
   active      Boolean  @default(true)
   createdAt   DateTime @default(now()) @map("created_at")
 
-  warehouse Warehouse @relation(fields: [tenantId, warehouseId], references: [tenantId, id])
+  warehouse Warehouse           @relation(fields: [tenantId, warehouseId], references: [tenantId, id])
   items     StockLocationItem[]
 
   @@unique([tenantId, warehouseId, code])
@@ -2365,15 +2370,15 @@ model RfqItem {
 }
 
 model RfqSupplier {
-  id            String    @id @default(uuid()) @db.Uuid
-  tenantId      String    @map("tenant_id") @db.Uuid
-  rfqId         String    @map("rfq_id") @db.Uuid
-  supplierId    String    @map("supplier_id") @db.Uuid
-  leadTimeDays  Int?      @map("lead_time_days")
-  freight       Decimal   @default(0) @db.Decimal(14, 2)
-  paymentTerms  String?   @map("payment_terms")
-  notes         String?
-  respondedAt   DateTime? @map("responded_at")
+  id           String    @id @default(uuid()) @db.Uuid
+  tenantId     String    @map("tenant_id") @db.Uuid
+  rfqId        String    @map("rfq_id") @db.Uuid
+  supplierId   String    @map("supplier_id") @db.Uuid
+  leadTimeDays Int?      @map("lead_time_days")
+  freight      Decimal   @default(0) @db.Decimal(14, 2)
+  paymentTerms String?   @map("payment_terms")
+  notes        String?
+  respondedAt  DateTime? @map("responded_at")
 
   rfq      RfqRequest @relation(fields: [tenantId, rfqId], references: [tenantId, id])
   supplier Supplier   @relation(fields: [tenantId, supplierId], references: [tenantId, id])
@@ -2415,9 +2420,10 @@ model Vehicle {
   notes       String?
   createdAt   DateTime @default(now()) @map("created_at")
 
-  routes DeliveryRoute[]
-  costs  FleetCost[]
-  mdfes  MdfeDocument[]
+  routes  DeliveryRoute[]
+  costs   FleetCost[]
+  mdfes   MdfeDocument[]
+  drivers Driver[]
 
   @@unique([tenantId, plate])
   @@unique([tenantId, id])
@@ -2426,16 +2432,16 @@ model Vehicle {
 
 /// Custo de operação da frota (combustível, pedágio, manutenção, motorista...), do veículo e, se for o caso, de uma viagem (rota).
 model FleetCost {
-  id        String   @id @default(uuid()) @db.Uuid
-  tenantId  String   @map("tenant_id") @db.Uuid
-  vehicleId String   @map("vehicle_id") @db.Uuid
-  routeId   String?  @map("route_id") @db.Uuid
-  kind      String // FUEL | TOLL | MAINTENANCE | DRIVER | INSURANCE | OTHER
-  amount    Decimal  @db.Decimal(14, 2)
-  date      DateTime @db.Date
-  note      String?
-  createdById String? @map("created_by_id") @db.Uuid
-  createdAt DateTime @default(now()) @map("created_at")
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  vehicleId   String   @map("vehicle_id") @db.Uuid
+  routeId     String?  @map("route_id") @db.Uuid
+  kind        String // FUEL | TOLL | MAINTENANCE | DRIVER | INSURANCE | OTHER
+  amount      Decimal  @db.Decimal(14, 2)
+  date        DateTime @db.Date
+  note        String?
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
 
   vehicle Vehicle @relation(fields: [tenantId, vehicleId], references: [tenantId, id])
 
@@ -2534,20 +2540,20 @@ model UserInvite {
 
 /// Conexão do WhatsApp da empresa pela Evolution API (uma instância por empresa, pareada por QR code).
 model WhatsappConnection {
-  id           String    @id @default(uuid()) @db.Uuid
-  tenantId     String    @unique @map("tenant_id") @db.Uuid
-  instanceName String    @unique @map("instance_name")
-  status       String    @default("DISCONNECTED") // DISCONNECTED | CONNECTING | CONNECTED
-  phone        String?
-  lastError    String?   @map("last_error")
-  connectedAt  DateTime? @map("connected_at")
+  id                String    @id @default(uuid()) @db.Uuid
+  tenantId          String    @unique @map("tenant_id") @db.Uuid
+  instanceName      String    @unique @map("instance_name")
+  status            String    @default("DISCONNECTED") // DISCONNECTED | CONNECTING | CONNECTED
+  phone             String?
+  lastError         String?   @map("last_error")
+  connectedAt       DateTime? @map("connected_at")
   /// A empresa quer o WhatsApp sempre ligado: o vigia reconecta sozinho se a sessão cair (só o QR code novo exige a pessoa).
   wantConnected     Boolean   @default(false) @map("want_connected")
   reconnectAttempts Int       @default(0) @map("reconnect_attempts")
   lastCheckedAt     DateTime? @map("last_checked_at")
   lostNotifiedAt    DateTime? @map("lost_notified_at")
-  createdAt    DateTime  @default(now()) @map("created_at")
-  updatedAt    DateTime  @updatedAt @map("updated_at")
+  createdAt         DateTime  @default(now()) @map("created_at")
+  updatedAt         DateTime  @updatedAt @map("updated_at")
 
   @@map("whatsapp_connections")
 }
@@ -2613,20 +2619,20 @@ model GoalBonusTier {
 
 /// Bônus apurado do vendedor no mês fechado (congelado: devoluções posteriores não o alteram).
 model GoalBonus {
-  id             String    @id @default(uuid()) @db.Uuid
-  tenantId       String    @map("tenant_id") @db.Uuid
-  salespersonId  String    @map("salesperson_id") @db.Uuid
-  period         String
-  goalAmount     Decimal   @map("goal_amount") @db.Decimal(14, 2)
-  achieved       Decimal   @db.Decimal(14, 2)
-  attainmentPct  Decimal   @map("attainment_pct") @db.Decimal(9, 2)
-  tierId         String?   @map("tier_id") @db.Uuid
-  tierName       String?   @map("tier_name")
-  amount         Decimal   @db.Decimal(14, 2)
-  status         String    @default("EARNED") // EARNED | PAID
-  payoutTitleId  String?   @map("payout_title_id") @db.Uuid
-  createdAt      DateTime  @default(now()) @map("created_at")
-  paidAt         DateTime? @map("paid_at")
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  salespersonId String    @map("salesperson_id") @db.Uuid
+  period        String
+  goalAmount    Decimal   @map("goal_amount") @db.Decimal(14, 2)
+  achieved      Decimal   @db.Decimal(14, 2)
+  attainmentPct Decimal   @map("attainment_pct") @db.Decimal(9, 2)
+  tierId        String?   @map("tier_id") @db.Uuid
+  tierName      String?   @map("tier_name")
+  amount        Decimal   @db.Decimal(14, 2)
+  status        String    @default("EARNED") // EARNED | PAID
+  payoutTitleId String?   @map("payout_title_id") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at")
+  paidAt        DateTime? @map("paid_at")
 
   @@unique([tenantId, salespersonId, period])
   @@map("goal_bonuses")
@@ -2635,22 +2641,22 @@ model GoalBonus {
 /// Impostos federais da empresa (Simples/Presumido/Real/MEI, PIS/COFINS e opções da Lei 12.741). Valores informados pelo usuário autorizado;
 /// o sistema não traz alíquotas prontas.
 model FederalTaxConfig {
-  id                 String     @id @default(uuid()) @db.Uuid
-  tenantId           String     @map("tenant_id") @db.Uuid
-  companyId          String     @map("company_id") @db.Uuid
-  regime             TaxRegime
-  pisRate            Decimal    @map("pis_rate") @db.Decimal(7, 4)
-  cofinsRate         Decimal    @map("cofins_rate") @db.Decimal(7, 4)
-  scArticle          String?    @map("sc_article")
-  showTotalTaxes     Boolean    @default(false) @map("show_total_taxes")
-  presumedCredit     Boolean    @default(false) @map("presumed_credit")
-  exceededSublimit   Boolean    @default(false) @map("exceeded_sublimit")
+  id               String    @id @default(uuid()) @db.Uuid
+  tenantId         String    @map("tenant_id") @db.Uuid
+  companyId        String    @map("company_id") @db.Uuid
+  regime           TaxRegime
+  pisRate          Decimal   @map("pis_rate") @db.Decimal(7, 4)
+  cofinsRate       Decimal   @map("cofins_rate") @db.Decimal(7, 4)
+  scArticle        String?   @map("sc_article")
+  showTotalTaxes   Boolean   @default(false) @map("show_total_taxes")
+  presumedCredit   Boolean   @default(false) @map("presumed_credit")
+  exceededSublimit Boolean   @default(false) @map("exceeded_sublimit")
   /// Lista por UF de destino: [{ uf, cst, ratePct? }] para ICMS e [{ uf, cst, classification }] para IBS/CBS.
-  icmsByUf           Json       @default("[]") @map("icms_by_uf")
-  ibsCbsByUf         Json       @default("[]") @map("ibs_cbs_by_uf")
-  updatedById        String?    @map("updated_by_id") @db.Uuid
-  createdAt          DateTime   @default(now()) @map("created_at")
-  updatedAt          DateTime   @updatedAt @map("updated_at")
+  icmsByUf         Json      @default("[]") @map("icms_by_uf")
+  ibsCbsByUf       Json      @default("[]") @map("ibs_cbs_by_uf")
+  updatedById      String?   @map("updated_by_id") @db.Uuid
+  createdAt        DateTime  @default(now()) @map("created_at")
+  updatedAt        DateTime  @updatedAt @map("updated_at")
 
   @@unique([tenantId, companyId])
   @@map("federal_tax_configs")
@@ -2670,20 +2676,20 @@ model UserAvatar {
 
 /// Última posição conhecida de cada motorista (uma linha por motorista) e o estado do GPS do aparelho dele.
 model DriverPosition {
-  id          String   @id @default(uuid()) @db.Uuid
-  tenantId    String   @map("tenant_id") @db.Uuid
-  driverId    String   @map("driver_id") @db.Uuid
-  routeId     String?  @map("route_id") @db.Uuid
-  lat         Decimal? @db.Decimal(9, 6)
-  lng         Decimal? @db.Decimal(9, 6)
-  accuracyM   Int?     @map("accuracy_m")
-  speedMps    Float?   @map("speed_mps")
-  heading     Float?
-  gpsEnabled  Boolean  @default(true) @map("gps_enabled")
-  permission  String?  // granted | denied | prompt
-  source      String   @default("APP") // APP (aplicativo do motorista) | WEB (navegador)
-  recordedAt  DateTime? @map("recorded_at")
-  receivedAt  DateTime @default(now()) @map("received_at")
+  id         String    @id @default(uuid()) @db.Uuid
+  tenantId   String    @map("tenant_id") @db.Uuid
+  driverId   String    @map("driver_id") @db.Uuid
+  routeId    String?   @map("route_id") @db.Uuid
+  lat        Decimal?  @db.Decimal(9, 6)
+  lng        Decimal?  @db.Decimal(9, 6)
+  accuracyM  Int?      @map("accuracy_m")
+  speedMps   Float?    @map("speed_mps")
+  heading    Float?
+  gpsEnabled Boolean   @default(true) @map("gps_enabled")
+  permission String? // granted | denied | prompt
+  source     String    @default("APP") // APP (aplicativo do motorista) | WEB (navegador)
+  recordedAt DateTime? @map("recorded_at")
+  receivedAt DateTime  @default(now()) @map("received_at")
 
   driver Driver @relation(fields: [tenantId, driverId], references: [tenantId, id])
 
@@ -2731,15 +2737,16 @@ model DriverTrackToken {
 
 /// Condições em dias corridos após a venda. Uma condição pode ser exclusiva de um cliente.
 model PaymentTerm {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  name String
-  days Int[]
-  active Boolean @default(true)
-  sellerAvailable Boolean @default(false) @map("seller_available")
-  customerId String? @map("customer_id") @db.Uuid
-  createdAt DateTime @default(now()) @map("created_at")
-  updatedAt DateTime @updatedAt @map("updated_at")
+  id              String   @id @default(uuid()) @db.Uuid
+  tenantId        String   @map("tenant_id") @db.Uuid
+  name            String
+  days            Int[]
+  active          Boolean  @default(true)
+  sellerAvailable Boolean  @default(false) @map("seller_available")
+  customerId      String?  @map("customer_id") @db.Uuid
+  createdAt       DateTime @default(now()) @map("created_at")
+  updatedAt       DateTime @updatedAt @map("updated_at")
+
   @@unique([tenantId, id])
   @@index([tenantId, active])
   @@map("payment_terms")
@@ -2747,16 +2754,17 @@ model PaymentTerm {
 
 /// Livro de créditos: devolução positiva e utilização negativa; não representa entrada de dinheiro.
 model CustomerCreditEntry {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  customerId String @map("customer_id") @db.Uuid
-  orderId String? @map("order_id") @db.Uuid
-  returnId String? @map("return_id") @db.Uuid
-  titleId String? @map("title_id") @db.Uuid
-  amount Decimal @db.Decimal(14, 2)
-  reason String
-  createdById String? @map("created_by_id") @db.Uuid
-  createdAt DateTime @default(now()) @map("created_at")
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  customerId  String   @map("customer_id") @db.Uuid
+  orderId     String?  @map("order_id") @db.Uuid
+  returnId    String?  @map("return_id") @db.Uuid
+  titleId     String?  @map("title_id") @db.Uuid
+  amount      Decimal  @db.Decimal(14, 2)
+  reason      String
+  createdById String?  @map("created_by_id") @db.Uuid
+  createdAt   DateTime @default(now()) @map("created_at")
+
   @@unique([tenantId, returnId])
   @@index([tenantId, customerId])
   @@map("customer_credit_entries")
@@ -2764,11 +2772,12 @@ model CustomerCreditEntry {
 
 /// Arquivo do boleto efetivamente emitido pelo banco, vinculado à parcela; não é um recibo simulado.
 model TitleBoletoFile {
-  id String @id @default(uuid()) @db.Uuid
-  tenantId String @map("tenant_id") @db.Uuid
-  titleId String @map("title_id") @db.Uuid
-  content Bytes
+  id        String   @id @default(uuid()) @db.Uuid
+  tenantId  String   @map("tenant_id") @db.Uuid
+  titleId   String   @map("title_id") @db.Uuid
+  content   Bytes
   createdAt DateTime @default(now()) @map("created_at")
+
   @@unique([tenantId, titleId])
   @@map("title_boleto_files")
 }
