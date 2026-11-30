@@ -2,6 +2,8 @@ import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { PrismaClient } from '@prisma/client';
 import { randomBytes } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import request from 'supertest';
 import sharp from 'sharp';
 import { AppModule, configureApp } from '../src/app.module';
@@ -85,6 +87,75 @@ describe('Roteirização e confirmação de entrega pelo motorista (canhoto obri
   });
 
   describe('permissões e motoristas', () => {
+    it('criar na administração gera o cadastro de rotas e permite entrar em minhas entregas', async () => {
+      const roles = (await A.owner.get('/api/roles').expect(200)).body;
+      const email = `admin-driver-${uid()}@teste.local`;
+      const member = (await A.owner.post('/api/users').set(H).send({ name: 'Motorista da administração', email, password: PASSWORD, roleId: roles.find((r: any) => r.key === 'driver').id }).expect(201)).body;
+      const rows = (await A.owner.get('/api/delivery/drivers').expect(200)).body;
+      expect(rows.filter((d: any) => d.userId === member.userId)).toHaveLength(1);
+      const driver = rows.find((d: any) => d.userId === member.userId);
+      expect(driver).toMatchObject({ active: true, name: 'Motorista da administração' });
+      expect((await B.owner.get('/api/delivery/drivers').expect(200)).body.some((d: any) => d.id === driver.id)).toBe(false);
+      await (await login(email)).get('/api/delivery/my/routes').expect(200);
+      await A.owner.put(`/api/delivery/drivers/${driver.id}`).set(H).send({ phone: '31999990000', vehicle: 'Van', plate: 'abc1d23' }).expect(200);
+      await A.owner.patch(`/api/users/${member.id}`).set(H).send({ status: 'SUSPENDED' }).expect(200);
+      expect(await admin.driver.findUnique({ where: { id: driver.id } })).toMatchObject({ active: false });
+      await A.owner.put(`/api/delivery/drivers/${driver.id}`).set(H).send({ active: true }).expect(409);
+      await A.owner.patch(`/api/users/${member.id}`).set(H).send({ status: 'ACTIVE' }).expect(200);
+      expect(await admin.driver.findUnique({ where: { id: driver.id } })).toMatchObject({ active: true, phone: '31999990000', vehicle: 'Van', plate: 'ABC1D23' });
+      await A.owner.patch(`/api/users/${member.id}`).set(H).send({ roleId: roles.find((r: any) => r.key === 'salesperson').id }).expect(200);
+      expect(await admin.driver.findUnique({ where: { id: driver.id } })).toMatchObject({ active: false });
+      await A.owner.patch(`/api/users/${member.id}`).set(H).send({ roleId: roles.find((r: any) => r.key === 'driver').id }).expect(200);
+      expect(await admin.driver.count({ where: { tenantId: A.tenantId, userId: member.userId } })).toBe(1);
+      expect(await admin.driver.findUnique({ where: { id: driver.id } })).toMatchObject({ active: true, vehicle: 'Van' });
+    });
+
+    it('aceitar convite como motorista também cria o cadastro operacional', async () => {
+      const roles = (await A.owner.get('/api/roles').expect(200)).body;
+      const email = `invite-driver-${uid()}@teste.local`;
+      await A.owner.post('/api/users/invites').set(H).send({ name: 'Motorista convidado', email, roleId: roles.find((r: any) => r.key === 'driver').id }).expect(200);
+      // Token conhecido apenas neste teste; não depende de entrega real de e-mail.
+      const token = `${A.tenantId}.driver-test-${uid()}`;
+      const { sha256 } = await import('../src/common/password');
+      await admin.userInvite.updateMany({ where: { tenantId: A.tenantId, email }, data: { tokenHash: sha256(token) } });
+      await request(app.getHttpServer()).post('/api/auth/invite/accept').set(H).send({ token, password: PASSWORD }).expect(200);
+      const user = await admin.user.findUniqueOrThrow({ where: { email } });
+      expect(await admin.driver.findUnique({ where: { tenantId_userId: { tenantId: A.tenantId, userId: user.id } } })).toMatchObject({ name: 'Motorista convidado', active: true });
+      await (await login(email)).get('/api/delivery/my/routes').expect(200);
+    });
+
+    it('a migração corrige acessos antigos e pode ser repetida sem duplicar nem sobrescrever dados', async () => {
+      const email = `legacy-driver-${uid()}@teste.local`;
+      const roles = (await A.owner.get('/api/roles').expect(200)).body;
+      const member = (await A.owner.post('/api/users').set(H).send({ name: 'Motorista antigo', email, password: PASSWORD, roleId: roles.find((r: any) => r.key === 'driver').id }).expect(201)).body;
+      await admin.driver.deleteMany({ where: { tenantId: A.tenantId, userId: member.userId } });
+      const sql = readFileSync(join(__dirname, '../prisma/migrations/20261130000000_driver_membership_profiles/migration.sql'), 'utf8');
+      await admin.$executeRawUnsafe(sql);
+      const profile = await admin.driver.findUniqueOrThrow({ where: { tenantId_userId: { tenantId: A.tenantId, userId: member.userId } } });
+      await admin.driver.update({ where: { id: profile.id }, data: { vehicle: 'Veículo preservado', active: false } });
+      await admin.$executeRawUnsafe(sql);
+      expect(await admin.driver.count({ where: { tenantId: A.tenantId, userId: member.userId } })).toBe(1);
+      expect(await admin.driver.findUnique({ where: { id: profile.id } })).toMatchObject({ vehicle: 'Veículo preservado', active: false });
+    });
+
+    it('CPF inválido na criação por rotas não deixa um usuário parcialmente cadastrado', async () => {
+      const email = `invalid-driver-${uid()}@teste.local`;
+      await A.owner.post('/api/delivery/drivers').set(H).send({ name: 'Inválido', email, password: PASSWORD, cpf: '11111111111' }).expect(400);
+      expect(await admin.user.findUnique({ where: { email } })).toBeNull();
+    });
+
+    it('não permite suspender nem retirar o papel de motorista com rota aberta', async () => {
+      const d = await addDriver(A, 'protected');
+      const m = await admin.membership.findUniqueOrThrow({ where: { tenantId_userId: { tenantId: A.tenantId, userId: d.userId } } });
+      const order = await packed(A, await customer(A));
+      const r = await route(A, 'protected', [order]);
+      await A.owner.patch(`/api/users/${m.id}`).set(H).send({ status: 'SUSPENDED' }).expect(409);
+      const roles = (await A.owner.get('/api/roles').expect(200)).body;
+      await A.owner.patch(`/api/users/${m.id}`).set(H).send({ roleId: roles.find((r: any) => r.key === 'salesperson').id }).expect(409);
+      expect(await admin.membership.findUnique({ where: { id: m.id } })).toMatchObject({ status: 'ACTIVE', roleId: m.roleId });
+      await A.shipper.post(`/api/delivery/routes/${r.id}/cancel`).set(H).send({ reason: 'Fim do teste de proteção' }).expect(200);
+    });
+
     it('cada perfil só acessa o que é seu', async () => {
       await A.seller.get('/api/delivery/routes').expect(403);
       await A.seller.post('/api/delivery/routes').set(H).send({}).expect(403);

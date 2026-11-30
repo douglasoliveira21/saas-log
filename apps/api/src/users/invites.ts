@@ -9,6 +9,7 @@ import { hashPassword, newOpaqueToken, sha256, validatePasswordPolicy, verifyPas
 import { actionMail, Mailer } from '../notify/mailer';
 import { PrismaService } from '../prisma/prisma.service';
 import { UsersService } from './users.service';
+import { ensureDriverProfile } from './driver-profile';
 
 const INVITE_TTL_MS = 7 * 86_400_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -101,6 +102,7 @@ export class InvitesService {
       if (await tx.membership.findFirst({ where: { tenantId, userId: user.id } })) throw new ConflictException('Você já faz parte desta empresa.');
       await this.users.enforceUserLimitFor(tx, tenantId);
       const m = await tx.membership.create({ data: { tenantId, userId: user.id, roleId: role.id } });
+      if (role.key === 'driver') await ensureDriverProfile(tx, tenantId, user.id, inv.name);
       await this.audit.record(tx, { tenantId, userId: user.id }, { action: 'user.invite_accepted', entity: 'membership', entityId: m.id, metadata: { email: inv.email, role: role.key } });
       return { ok: true };
     });

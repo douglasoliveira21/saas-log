@@ -44,7 +44,7 @@ describe('Rastreio do motorista, geocodificação e trajeto', () => {
     const orders: string[] = [];
     for (const city of cities) {
       const c = (await t.owner.post('/api/customers').set(H).send({ kind: 'PF', name: `Cliente ${uid()}`, street: 'Rua das Flores', number: '100', district: 'Centro', city, state: 'SP', zipCode: '13010-000' }).expect(201)).body.id;
-      const o = (await t.owner.post('/api/sales/orders').set(H).send({ customerId: c, warehouseId: t.wh, items: [{ productId: t.productId, quantity: 1, unitPrice: 50 }] }).expect(201)).body.id;
+      const o = (await t.owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId: c, warehouseId: t.wh, items: [{ productId: t.productId, quantity: 1, unitPrice: 50 }] }).expect(201)).body.id;
       await t.owner.post(`/api/sales/orders/${o}/submit`).set(H).expect(200);
       for (const to of ['PICKING', 'PACKED']) await t.owner.post(`/api/sales/orders/${o}/advance`).set(H).send({ to }).expect(200);
       orders.push(o);
@@ -163,7 +163,7 @@ describe('Rastreio do motorista, geocodificação e trajeto', () => {
 
     it('endereço que o serviço não acha fica marcado e a rota continua funcionando', async () => {
       const c = (await A.owner.post('/api/customers').set(H).send({ kind: 'PF', name: `Cliente ${uid()}`, street: 'Rua Inexistente', number: '1', city: 'Inexistente', state: 'SP', zipCode: '99999-999' }).expect(201)).body.id;
-      const o = (await A.owner.post('/api/sales/orders').set(H).send({ customerId: c, warehouseId: A.wh, items: [{ productId: A.productId, quantity: 1, unitPrice: 50 }] }).expect(201)).body.id;
+      const o = (await A.owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId: c, warehouseId: A.wh, items: [{ productId: A.productId, quantity: 1, unitPrice: 50 }] }).expect(201)).body.id;
       await A.owner.post(`/api/sales/orders/${o}/submit`).set(H).expect(200);
       for (const to of ['PICKING', 'PACKED']) await A.owner.post(`/api/sales/orders/${o}/advance`).set(H).send({ to }).expect(200);
       const r = (await A.shipper.post('/api/delivery/routes').set(H).send({ routeDate: day(), driverId: A.driverId, orderIds: [o] }).expect(201)).body;

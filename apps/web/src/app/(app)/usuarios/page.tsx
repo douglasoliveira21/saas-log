@@ -1,6 +1,7 @@
 'use client';
 
 import { Plus } from 'lucide-react';
+import Link from 'next/link';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api } from '@/lib/api';
 import { PageHeader, Alert, Skeleton } from '@/components/ui';
@@ -75,6 +76,7 @@ export default function UsuariosPage() {
         </>} />
       {error && <Alert kind="error">{error}</Alert>}
       {ok && <Alert kind="ok">{ok}</Alert>}
+      <div className="alert info">Ao escolher o papel <strong>Motorista</strong>, o cadastro também fica disponível em <Link href="/rotas">Rotas e entregas → Motoristas</Link>. Lá você pode completar telefone, veículo, placa e CPF, sem criar outro usuário. Convites ficam disponíveis após serem aceitos.</div>
 
       {inviting && (
         <form className="card" style={{ marginBottom: 16 }} onSubmit={invite}>

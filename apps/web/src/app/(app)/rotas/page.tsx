@@ -34,6 +34,7 @@ export default function RotasPage() {
   const [detail, setDetail] = useState<RouteDetail | null>(null);
   const [filter, setFilter] = useState({ status: '', date: '' });
   const [panel, setPanel] = useState<'nova' | 'motorista' | null>(null);
+  const [editingDriver, setEditingDriver] = useState<Driver | null>(null);
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState(false);
@@ -72,8 +73,12 @@ export default function RotasPage() {
 
   async function createDriver(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    const f = Object.fromEntries([...new FormData(e.currentTarget).entries()].filter(([, v]) => String(v).trim() !== ''));
-    await act(async () => { await api('/delivery/drivers', 'POST', f); setPanel(null); }, 'Motorista cadastrado. Ele já pode entrar com o e-mail e a senha informados.');
+    const entries = [...new FormData(e.currentTarget).entries()];
+    const f = Object.fromEntries(editingDriver ? entries : entries.filter(([, v]) => String(v).trim() !== ''));
+    await act(async () => {
+      await api(editingDriver ? `/delivery/drivers/${editingDriver.id}` : '/delivery/drivers', editingDriver ? 'PUT' : 'POST', f);
+      setPanel(null); setEditingDriver(null);
+    }, editingDriver ? 'Cadastro do motorista atualizado.' : 'Motorista cadastrado. Ele já pode entrar com o e-mail e a senha informados.');
   }
 
   const move = (i: number, to: number) => {
@@ -106,7 +111,7 @@ export default function RotasPage() {
       <PageHeader title="Rotas e entregas" description={<>Monte a rota do dia, ordene as paradas e acompanhe as entregas. O motorista confirma cada entrega pelo celular e <strong>precisa enviar a foto do canhoto assinado</strong>.</>} actions={<>
         <Link className="btn" href="/rotas/mapa"><MapPinned aria-hidden />Mapa ao vivo</Link>
         {manage && tab === 'rotas' ? <button className="btn primary" onClick={() => { setPanel('nova'); setPicked(new Set()); void loadEligible(); }}><Plus aria-hidden />Nova rota</button>
-          : manage && tab === 'motoristas' ? <button className="btn primary" onClick={() => setPanel('motorista')}><Plus aria-hidden />Motorista</button> : undefined}
+          : manage && tab === 'motoristas' ? <button className="btn primary" onClick={() => { setEditingDriver(null); setPanel('motorista'); }}><Plus aria-hidden />Motorista</button> : undefined}
       </>} />
       {error && <Alert kind="error">{error}</Alert>}
       {ok && <Alert kind="ok">{ok}</Alert>}
@@ -117,20 +122,21 @@ export default function RotasPage() {
 
       {tab === 'motoristas' && (
         <div className="stack">
+          <div className="alert info">Os usuários com papel <strong>Motorista</strong> na administração do tenant aparecem aqui automaticamente. Use <strong>Editar</strong> para completar seus dados; não é necessário cadastrá-los novamente.</div>
           {panel === 'motorista' && (
-            <form className="card" onSubmit={createDriver}>
-              <h2>Novo motorista</h2>
-              <p className="muted" style={{ marginTop: 0 }}>Cria o acesso do motorista ao sistema. Ele entra com este e-mail e senha (ela pode ser trocada depois) e vê somente as próprias entregas.</p>
+            <form key={editingDriver?.id ?? 'novo'} className="card" onSubmit={createDriver}>
+              <h2>{editingDriver ? 'Editar motorista' : 'Novo motorista'}</h2>
+              <p className="muted" style={{ marginTop: 0 }}>{editingDriver ? 'Complete os dados usados nas rotas e no MDF-e. O acesso continua vinculado ao mesmo usuário.' : 'Cria o acesso e o cadastro do motorista de uma vez. Se ele já aparece na lista abaixo, use Editar.'}</p>
               <div className="form-grid">
-                <div><label htmlFor="dn">Nome *</label><input id="dn" name="name" required minLength={2} /></div>
-                <div><label htmlFor="de">E-mail (login) *</label><input id="de" name="email" type="email" required /></div>
-                <div><label htmlFor="dp">Senha provisória * (mín. 8)</label><input id="dp" name="password" type="password" required minLength={8} autoComplete="new-password" /></div>
-                <div><label htmlFor="dt">Telefone</label><input id="dt" name="phone" inputMode="tel" /></div>
-                <div><label htmlFor="dv">Veículo</label><input id="dv" name="vehicle" placeholder="Ex.: Fiorino" /></div>
-                <div><label htmlFor="dl">Placa</label><input id="dl" name="plate" maxLength={10} /></div>
-                <div><label htmlFor="dc">CPF (exigido no MDF-e)</label><input id="dc" name="cpf" inputMode="numeric" maxLength={14} placeholder="000.000.000-00" /></div>
+                <div><label htmlFor="dn">Nome *</label><input id="dn" name="name" required minLength={2} defaultValue={editingDriver?.name ?? ''} /></div>
+                {!editingDriver && <><div><label htmlFor="de">E-mail (login) *</label><input id="de" name="email" type="email" required /></div>
+                <div><label htmlFor="dp">Senha provisória * (mín. 10, com letras e números)</label><input id="dp" name="password" type="password" required minLength={10} autoComplete="new-password" /></div></>}
+                <div><label htmlFor="dt">Telefone</label><input id="dt" name="phone" inputMode="tel" defaultValue={editingDriver?.phone ?? ''} /></div>
+                <div><label htmlFor="dv">Veículo</label><input id="dv" name="vehicle" placeholder="Ex.: Fiorino" defaultValue={editingDriver?.vehicle ?? ''} /></div>
+                <div><label htmlFor="dl">Placa</label><input id="dl" name="plate" maxLength={10} defaultValue={editingDriver?.plate ?? ''} /></div>
+                <div><label htmlFor="dc">CPF (exigido no MDF-e)</label><input id="dc" name="cpf" inputMode="numeric" maxLength={14} placeholder="000.000.000-00" defaultValue={editingDriver?.cpf ?? ''} /></div>
               </div>
-              <div className="row" style={{ marginTop: 12 }}><button className="btn primary" disabled={busy}>Cadastrar</button><button type="button" className="btn" onClick={() => setPanel(null)}>Cancelar</button></div>
+              <div className="row" style={{ marginTop: 12 }}><button className="btn primary" disabled={busy}>{editingDriver ? 'Salvar alterações' : 'Cadastrar'}</button><button type="button" className="btn" onClick={() => setPanel(null)}>Cancelar</button></div>
             </form>
           )}
           <section className="card">
@@ -141,7 +147,7 @@ export default function RotasPage() {
                   <tr key={d.id} style={d.active ? undefined : { opacity: 0.55 }}>
                     <td>{d.name}</td><td>{d.phone ? formatPhone(d.phone) : '—'}</td><td>{[d.vehicle, d.plate].filter(Boolean).join(' · ') || '—'}</td><td>{d.cpf ? `***.${d.cpf.slice(3, 6)}.${d.cpf.slice(6, 9)}-**` : <span className="badge warn">falta</span>}</td><td className="num">{d.openRoutes}</td>
                     <td><span className={`badge ${d.active ? 'ok' : ''}`}>{d.active ? 'Ativo' : 'Inativo'}</span></td>
-                    <td className="actions">{manage && <button className="btn sm" disabled={busy} onClick={async () => { const c = await ui.prompt({ title: `CPF de ${d.name}`, label: 'CPF (11 dígitos)', defaultValue: d.cpf ?? '', confirmLabel: 'Salvar' }); if (c !== null) void act(() => api(`/delivery/drivers/${d.id}`, 'PUT', { cpf: c }), 'CPF salvo.'); }}>CPF</button>}{manage && <button className="btn sm" disabled={busy} onClick={() => act(() => api(`/delivery/drivers/${d.id}`, 'PUT', { active: !d.active }), d.active ? 'Motorista inativado.' : 'Motorista reativado.')}>{d.active ? 'Inativar' : 'Reativar'}</button>}</td>
+                    <td className="actions">{manage && <button className="btn sm" disabled={busy} onClick={() => { setEditingDriver(d); setPanel('motorista'); }}>Editar</button>}{manage && <button className="btn sm" disabled={busy} onClick={() => act(() => api(`/delivery/drivers/${d.id}`, 'PUT', { active: !d.active }), d.active ? 'Motorista inativado.' : 'Motorista reativado.')}>{d.active ? 'Inativar' : 'Reativar'}</button>}</td>
                   </tr>
                 ))}</tbody>
               </table></div>

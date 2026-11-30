@@ -15,13 +15,14 @@ import {
   HttpException,
   HttpStatus,
 } from '@nestjs/common';
-import { MembershipStatus } from '@prisma/client';
+import { MembershipStatus, Prisma } from '@prisma/client';
 import { ArrayUnique, IsArray, IsEmail, IsEnum, IsOptional, IsString, IsUUID, Length, MaxLength } from 'class-validator';
 import { PERMISSIONS, isPermissionCode } from '../access/permissions';
 import { AuditService } from '../audit/audit.service';
 import { AuthContext, CurrentAuth, RequirePermissions } from '../common/auth';
 import { hashPassword, validatePasswordPolicy } from '../common/password';
 import { PrismaService } from '../prisma/prisma.service';
+import { ensureDriverProfile } from './driver-profile';
 
 export class CreateUserDto {
   @IsString() @Length(2, 120) name: string;
@@ -72,7 +73,7 @@ export class UsersService {
     }));
   }
 
-  async createMember(ctx: AuthContext, dto: CreateUserDto) {
+  async createMember(ctx: AuthContext, dto: CreateUserDto, transaction?: Prisma.TransactionClient) {
     const email = dto.email.trim().toLowerCase();
     let existing = await this.prisma.user.findUnique({ where: { email } });
     if (!existing) {
@@ -81,13 +82,14 @@ export class UsersService {
     }
     const passwordHash = existing ? null : await hashPassword(dto.password);
 
-    return this.prisma.withContext(ctx, async (tx) => {
+    const create = async (tx: Prisma.TransactionClient) => {
       const role = await this.assignableRole(tx, ctx, dto.roleId);
       await this.enforceUserLimit(tx, ctx);
       existing ??= await tx.user.create({ data: { email, name: dto.name.trim(), passwordHash: passwordHash! } });
       const already = await tx.membership.findFirst({ where: { tenantId: ctx.tenantId!, userId: existing.id } });
       if (already) throw new ConflictException('Este usuário já faz parte da empresa.');
       const m = await tx.membership.create({ data: { tenantId: ctx.tenantId!, userId: existing.id, roleId: role.id } });
+      if (role.key === 'driver') await ensureDriverProfile(tx, ctx.tenantId!, existing.id, dto.name);
       await this.audit.record(tx, ctx, {
         action: 'user.added',
         entity: 'membership',
@@ -95,7 +97,8 @@ export class UsersService {
         metadata: { email, role: role.key },
       });
       return { id: m.id, userId: existing.id };
-    });
+    };
+    return transaction ? create(transaction) : this.prisma.withContext(ctx, create);
   }
 
   async updateMember(ctx: AuthContext, id: string, dto: UpdateMemberDto) {
@@ -113,9 +116,20 @@ export class UsersService {
         });
         if (owners <= 1) throw new BadRequestException('A empresa precisa ter ao menos um proprietário ativo.');
       }
-      if (dto.roleId) await this.assignableRole(tx, ctx, dto.roleId);
+      const role = dto.roleId ? await this.assignableRole(tx, ctx, dto.roleId) : m.role;
       if (m.role.key === 'owner' && ctx.roleKey !== 'owner') {
         throw new ForbiddenException('Somente um proprietário pode alterar outro proprietário.');
+      }
+      const driverActive = role.key === 'driver' && (dto.status ?? m.status) === 'ACTIVE';
+      if (m.role.key === 'driver' && !driverActive) {
+        const driver = await tx.driver.findUnique({ where: { tenantId_userId: { tenantId: ctx.tenantId!, userId: m.userId } } });
+        if (driver && await tx.deliveryRoute.count({ where: { tenantId: ctx.tenantId!, driverId: driver.id, status: { in: ['PLANNED', 'IN_PROGRESS'] } } })) {
+          throw new ConflictException('O motorista tem rota em aberto. Conclua ou cancele a rota antes de suspender o acesso ou alterar o papel.');
+        }
+        await tx.driver.updateMany({ where: { tenantId: ctx.tenantId!, userId: m.userId }, data: { active: false } });
+      } else if (driverActive) {
+        const user = await tx.user.findUniqueOrThrow({ where: { id: m.userId }, select: { name: true } });
+        await ensureDriverProfile(tx, ctx.tenantId!, m.userId, user.name, dto.status === 'ACTIVE' || role.id !== m.roleId);
       }
       const updated = await tx.membership.update({ where: { id }, data: { roleId: dto.roleId, status: dto.status } });
       await this.audit.record(tx, ctx, {
