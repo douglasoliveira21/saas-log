@@ -1,0 +1,152 @@
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { PrismaClient } from '@prisma/client';
+import request from 'supertest';
+import { AppModule, configureApp } from '../src/app.module';
+import { localToday } from '../src/sales/cutoff';
+
+const H = { 'x-dh-csrf': '1' }; const PASSWORD = 'Senha#Segura123'; const run = Date.now().toString(36);
+type Agent = ReturnType<typeof request.agent>;
+describe('Solicitações operacionais: permissões, crédito, prazos, lotes e impressão', () => {
+  let app: INestApplication; let owner: Agent; let seller: Agent; let other: Agent; let admin: PrismaClient;
+  let wh: string; let product: string; let client: string; let term: string; let tenant: string;
+  beforeAll(async () => {
+    app = (await Test.createTestingModule({ imports: [AppModule] }).compile()).createNestApplication(); configureApp(app); await app.listen(0);
+    admin = new PrismaClient({ datasourceUrl: process.env.DIRECT_URL });
+    owner = request.agent(app.getHttpServer()); other = request.agent(app.getHttpServer()); seller = request.agent(app.getHttpServer());
+    const r = await owner.post('/api/auth/register').set(H).send({ companyName: `Operações ${run}`, name: 'Dono', email: `ops-${run}@teste.local`, password: PASSWORD }).expect(201); tenant = r.body.tenantId;
+    await other.post('/api/auth/register').set(H).send({ companyName: `Outra ${run}`, name: 'Outro', email: `ops-other-${run}@teste.local`, password: PASSWORD }).expect(201);
+    const company = (await owner.post('/api/companies').set(H).send({ legalName: 'Operações LTDA' }).expect(201)).body.id;
+    const est = (await owner.post('/api/establishments').set(H).send({ companyId: company, name: 'Matriz', kind: 'MATRIZ' }).expect(201)).body.id;
+    wh = (await owner.post('/api/warehouses').set(H).send({ establishmentId: est, code: 'CD01', name: 'Matriz' }).expect(201)).body.id;
+    product = (await owner.post('/api/products').set(H).send({ sku: `OPS-${run}`, name: 'Produto', suggestedPrice: 100, costPrice: 1 }).expect(201)).body.id;
+    await owner.post('/api/stock/movements').set(H).send({ productId: product, warehouseId: wh, type: 'PURCHASE_ENTRY', quantity: 1000 }).expect(201);
+    const role = (await owner.get('/api/roles').expect(200)).body.find((r: any) => r.key === 'salesperson').id;
+    await owner.post('/api/users').set(H).send({ name: 'Vendedor', email: `ops-seller-${run}@teste.local`, password: PASSWORD, roleId: role }).expect(201);
+    await seller.post('/api/auth/login').set(H).send({ email: `ops-seller-${run}@teste.local`, password: PASSWORD }).expect(200);
+    client = (await seller.post('/api/customers').set(H).send({ kind: 'PF', name: 'Cliente', street: 'Rua Um', number: '20', city: 'Contagem', state: 'MG', zipCode: '32000000' }).expect(201)).body.id;
+  }, 90000);
+  afterAll(async () => { await admin?.$disconnect(); await app?.close(); });
+  const body = (extra: object = {}) => ({ customerId: client, warehouseId: wh, items: [{ productId: product, quantity: 3, unitPrice: 33.33 }], ...extra });
+  const get = async (id: string) => (await owner.get(`/api/sales/orders/${id}`).expect(200)).body;
+  const approved = async () => { await owner.put(`/api/customers/${client}/credit-approval`).set(H).send({ approved: true }).expect(200); };
+  const date = (d: number) => new Date(Date.parse(`${localToday()}T00:00:00Z`) + d * 86400000).toISOString().slice(0, 10);
+
+  it('cliente novo fica à vista; vendedor não autoriza crédito nem consegue contornar pelo canal marketplace', async () => {
+    expect((await seller.get(`/api/customers/${client}/credit`).expect(200)).body.creditApproved).toBe(false);
+    await seller.post('/api/sales/orders').set(H).send(body({ paymentMethod: 'BOLETO', firstDueDate: date(7) })).expect(400);
+    await seller.put(`/api/customers/${client}/credit-approval`).set(H).send({ approved: true }).expect(403);
+    await seller.patch(`/api/customers/${client}`).set(H).send({ creditApproved: true }).expect(400);
+    await seller.post('/api/sales/orders').set(H).send(body({ paymentMethod: 'BOLETO', channel: 'MARKETPLACE', firstDueDate: date(7) })).expect(400);
+    await seller.post('/api/sales/orders').set(H).send(body({ paymentMethod: 'PIX' })).expect(201);
+    await approved();
+  });
+  it('condições por cliente, liberação de vendedor e datas calculadas no servidor', async () => {
+    term = (await owner.post('/api/payment-terms').set(H).send({ name: 'Semanal', days: [7, 14, 21], sellerAvailable: true }).expect(201)).body.id;
+    await seller.post('/api/payment-terms').set(H).send({ name: 'Não autorizado', days: [1] }).expect(403);
+    await owner.post('/api/payment-terms').set(H).send({ name: 'Repetido', days: [7, 7] }).expect(400);
+    const exclusive = (await owner.post('/api/payment-terms').set(H).send({ name: 'Exclusivo 10', days: [10], customerId: client, sellerAvailable: true }).expect(201)).body.id;
+    const restricted = (await owner.post('/api/payment-terms').set(H).send({ name: 'Admin', days: [90], sellerAvailable: false }).expect(201)).body.id;
+    const second = (await owner.post('/api/customers').set(H).send({ kind: 'PF', name: 'Segundo' }).expect(201)).body.id;
+    await owner.put(`/api/customers/${second}/credit-approval`).set(H).send({ approved: true }).expect(200);
+    expect((await seller.get(`/api/payment-terms?customerId=${second}`).expect(200)).body.items.map((t: any) => t.id)).not.toContain(exclusive);
+    await seller.post('/api/sales/orders').set(H).send(body({ customerId: second, paymentMethod: 'BOLETO', paymentTermId: exclusive })).expect(400);
+    await seller.post('/api/sales/orders').set(H).send(body({ paymentMethod: 'BOLETO', paymentTermId: restricted })).expect(400);
+    await seller.post('/api/sales/orders').set(H).send(body({ paymentMethod: 'BOLETO', firstDueDate: date(1) })).expect(400);
+    const o = (await seller.post('/api/sales/orders').set(H).send(body({ paymentMethod: 'BOLETO', paymentTermId: term, firstDueDate: date(1), installments: 1, intervalDays: 1 })).expect(201)).body.id;
+    expect((await get(o)).installmentCount).toBe(3);
+    await seller.post(`/api/sales/orders/${o}/submit`).set(H).expect(200);
+    const d = await get(o); expect(d.installments.map((t: any) => String(t.dueDate).slice(0, 10))).toEqual([date(7), date(14), date(21)]);
+    expect(d.installments.reduce((n: number, t: any) => n + Number(t.amount), 0)).toBeCloseTo(99.99);
+    await other.put(`/api/payment-terms/${term}`).set(H).send({ name: 'Hack', days: [1] }).expect(400);
+  });
+  it('revogar a autorização impede confirmar um rascunho previamente salvo', async () => {
+    const o = (await seller.post('/api/sales/orders').set(H).send(body({ paymentMethod: 'BOLETO', paymentTermId: term })).expect(201)).body.id;
+    await owner.put(`/api/customers/${client}/credit-approval`).set(H).send({ approved: false }).expect(200);
+    await seller.post(`/api/sales/orders/${o}/submit`).set(H).expect(400); await approved();
+  });
+  it('duplicação é rascunho sem cobranças e respeita o escopo de empresa; endereço e observação vão para impressão', async () => {
+    const o = (await seller.post('/api/sales/orders').set(H).send(body({ paymentMethod: 'PIX', notes: 'Cliente abre às 14h' })).expect(201)).body.id;
+    await seller.post(`/api/sales/orders/${o}/cancel`).set(H).send({ reason: 'Teste de cópia' }).expect(200);
+    const copy = (await seller.post(`/api/sales/orders/${o}/duplicate`).set(H).expect(201)).body.id;
+    const d = await get(copy); expect(d.status).toBe('DRAFT'); expect(d.installments).toHaveLength(0); expect(d.fiscalDocuments).toHaveLength(0); expect(d.paymentMethod).toBeNull();
+    const print = (await seller.get(`/api/sales/orders/${copy}/print`).expect(200)).body;
+    expect(print.order.customer).toMatchObject({ street: 'Rua Um', number: '20', zipCode: '32000000' }); expect(print.order.notes).toBe('Cliente abre às 14h');
+    await other.post(`/api/sales/orders/${o}/duplicate`).set(H).expect(404);
+    await other.get(`/api/sales/orders/${o}/delivery-proofs`).expect(404);
+  });
+  it('edição em massa valida todas as referências antes de gravar e bloqueia vendedores', async () => {
+    const cat = (await owner.post('/api/categories').set(H).send({ name: 'Bomboniere' }).expect(201)).body.id;
+    await seller.post('/api/products/bulk').set(H).send({ ids: [product], active: false }).expect(403);
+    await owner.post('/api/products/bulk').set(H).send({ ids: [product, '00000000-0000-4000-8000-000000000000'], suggestedPrice: 9 }).expect(400);
+    expect(Number((await owner.get(`/api/products/${product}`).expect(200)).body.suggestedPrice)).toBe(100);
+    await owner.post('/api/products/bulk').set(H).send({ ids: [product], categoryId: cat, suggestedPrice: 150, wholesalePrice: 120 }).expect(200);
+    expect((await owner.get(`/api/products/${product}`).expect(200)).body.categoryId).toBe(cat);
+    await owner.post('/api/products/bulk').set(H).send({ ids: [product], suggestedPrice: -1 }).expect(400);
+  });
+  it('devoluções parciais geram crédito; integral abate parcelas sem lançar dinheiro em caixa', async () => {
+    const o = (await owner.post('/api/sales/orders').set(H).send(body({ paymentMethod: 'BOLETO', paymentTermId: term, shipping: 5 })).expect(201)).body.id;
+    await owner.post(`/api/sales/orders/${o}/submit`).set(H).expect(200);
+    for (const to of ['PICKING', 'PACKED', 'SHIPPED']) await owner.post(`/api/sales/orders/${o}/advance`).set(H).send({ to }).expect(200);
+    const d = await get(o); const item = d.items[0].id;
+    await owner.post(`/api/sales/orders/${o}/returns`).set(H).send({ reason: 'Uma unidade', items: [{ orderItemId: item, quantity: 1 }] }).expect(201);
+    expect((await owner.get(`/api/customers/${client}/credits`).expect(200)).body.balance).toBe('33.33');
+    await owner.post(`/api/sales/orders/${o}/returns`).set(H).send({ reason: 'Restante', items: [{ orderItemId: item, quantity: 2 }] }).expect(201);
+    expect((await owner.get(`/api/customers/${client}/credits`).expect(200)).body.balance).toBe('0.00');
+    expect((await get(o)).installments.every((t: any) => t.status === 'CANCELLED')).toBe(true);
+    expect(await admin.financialSettlement.count({ where: { tenantId: tenant, titleId: { in: d.installments.map((t: any) => t.id) } } })).toBe(0);
+    await owner.post(`/api/sales/orders/${o}/returns`).set(H).send({ reason: 'Duplicado', items: [{ orderItemId: item, quantity: 1 }] }).expect(409);
+  });
+  it('renegociação gera entrada e parcelas do saldo, sem registrar a entrada como recebida', async () => {
+    const title = (await owner.post('/api/finance/titles').set(H).send({ direction: 'RECEIVABLE', description: 'Dívida', amount: 100, dueDate: date(-10), customerId: client }).expect(201)).body;
+    const id = title.id ?? title.ids?.[0] ?? title[0]?.id;
+    const n = (await owner.post('/api/finance/negotiations').set(H).send({ customerId: client, titleIds: [id], downPayment: 20, installments: 2, firstDueDate: date(7) }).expect(201)).body;
+    const detail = (await owner.get(`/api/finance/negotiations/${n.id}`).expect(200)).body;
+    expect(Number(detail.downPayment)).toBe(20); expect(detail.installmentsList.map((t: any) => Number(t.amount))).toEqual([20, 40, 40]);
+    expect(detail.installmentsList.every((t: any) => t.status === 'OPEN')).toBe(true);
+  });
+  it('crédito de pedido pago permanece disponível; utilização concorrente não duplica o abatimento', async () => {
+    const customerId = (await owner.post('/api/customers').set(H).send({ kind: 'PF', name: 'Já pago' }).expect(201)).body.id;
+    const o = (await owner.post('/api/sales/orders').set(H).send(body({ customerId, paymentMethod: 'PIX', items: [{ productId: product, quantity: 1, unitPrice: 50 }] })).expect(201)).body.id;
+    await owner.post(`/api/sales/orders/${o}/submit`).set(H).expect(200);
+    let d = await get(o);
+    const account = (await owner.post('/api/finance/accounts').set(H).send({ name: 'Caixa de teste', kind: 'CASH' }).expect(201)).body.id;
+    await owner.post(`/api/finance/titles/${d.installments[0].id}/settle`).set(H).send({ accountId: account, amount: 50, paidAt: localToday() }).expect(200);
+    for (const to of ['PICKING', 'PACKED', 'SHIPPED']) await owner.post(`/api/sales/orders/${o}/advance`).set(H).send({ to }).expect(200);
+    d = await get(o);
+    await owner.post(`/api/sales/orders/${o}/returns`).set(H).send({ reason: 'Devolução após pagamento', items: [{ orderItemId: d.items[0].id, quantity: 1 }] }).expect(201);
+    expect((await owner.get(`/api/customers/${customerId}/credits`).expect(200)).body.balance).toBe('50.00');
+    const title = (await owner.post('/api/finance/titles').set(H).send({ direction: 'RECEIVABLE', customerId, description: 'Compra seguinte', amount: 50, dueDate: date(7) }).expect(201)).body;
+    const titleId = title.id ?? title.ids?.[0] ?? title[0]?.id;
+    await seller.post(`/api/customers/${customerId}/credits/apply`).set(H).send({ titleId, amount: 50 }).expect(403);
+    await other.post(`/api/customers/${customerId}/credits/apply`).set(H).send({ titleId, amount: 50 }).expect(400);
+    const attempts = await Promise.all([1, 2].map(() => owner.post(`/api/customers/${customerId}/credits/apply`).set(H).send({ titleId, amount: 50 })));
+    expect(attempts.map(r => r.status).sort()).toEqual([201, 400]);
+    expect((await owner.get(`/api/customers/${customerId}/credits`).expect(200)).body.balance).toBe('0.00');
+    expect(await admin.financialSettlement.count({ where: { tenantId: tenant, titleId } })).toBe(0);
+  });
+  it('arquivos bancários ficam vinculados à parcela e protegidos pelo escopo da venda', async () => {
+    const o = (await owner.post('/api/sales/orders').set(H).send(body({ paymentMethod: 'BOLETO', paymentTermId: term })).expect(201)).body.id;
+    await owner.post(`/api/sales/orders/${o}/submit`).set(H).expect(200);
+    const titleId = (await get(o)).installments[0].id;
+    const path = `/api/sales/orders/${o}/installments/${titleId}/boleto`;
+    await owner.put(path).set(H).send({ contentBase64: Buffer.from('Não é PDF').toString('base64') }).expect(400);
+    const pdf = Buffer.from('%PDF-1.4\n% Arquivo de teste de transporte, sem valor bancário\n%%EOF');
+    await owner.put(path).set(H).send({ contentBase64: pdf.toString('base64') }).expect(200);
+    expect((await get(o)).installments[0].hasBoleto).toBe(true);
+    await owner.get(path).expect(200).expect('Content-Type', /application\/pdf/);
+    await other.get(path).expect(404);
+    await seller.put(path).set(H).send({ contentBase64: pdf.toString('base64') }).expect(403);
+    await owner.delete(path).set(H).expect(200);
+    expect((await get(o)).installments[0].hasBoleto).toBe(false);
+  });
+  it('lote fiscal informa erro por venda sem simular autorização; relatório tem endereço, pagamento e observações', async () => {
+    const o = (await owner.post('/api/sales/orders').set(H).send(body({ paymentMethod: 'PIX', notes: 'Horário de entrega' })).expect(201)).body.id;
+    await seller.post('/api/sales/batch-fiscal').set(H).send({ orderIds: [o], action: 'TRANSMIT' }).expect(403);
+    const r = (await owner.post('/api/sales/batch-fiscal').set(H).send({ orderIds: [o], action: 'PREPARE' }).expect(200)).body;
+    expect(r.failed).toBe(1); expect(r.results[0].message).toContain('Escolha NF-e');
+    const report = (await owner.get(`/api/reports/sales?from=${date(0)}&to=${date(0)}`).expect(200)).body;
+    expect(report.columns.map((c: any) => c.key)).toEqual(expect.arrayContaining(['address', 'payment', 'notes']));
+    expect(report.rows.some((r: any) => r.notes === 'Horário de entrega' && r.address.includes('Rua Um'))).toBe(true);
+  });
+});

@@ -29,7 +29,7 @@ describe('Venda: tabela varejo/atacado, vendedor automático, carteira de client
     await owner.post('/api/stock/movements').set(H).send({ productId: P[key], warehouseId: wh, type: 'PURCHASE_ENTRY', quantity: stock }).expect(201);
   }
   const customer = async (a: Agent, name: string, extra: object = {}) => (await a.post('/api/customers').set(H).send({ kind: 'PF', name: `${name} ${uid()}`, ...extra }).expect(201)).body;
-  const order = async (a: Agent, customerId: string, items: object[], extra: object = {}) => (await a.post('/api/sales/orders').set(H).send({ customerId, warehouseId: wh, items, ...extra }).expect(201)).body.id as string;
+  const order = async (a: Agent, customerId: string, items: object[], extra: object = {}) => (await a.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId, warehouseId: wh, items, ...extra }).expect(201)).body.id as string;
   const detail = async (a: Agent, id: string) => (await a.get(`/api/sales/orders/${id}`).expect(200)).body;
 
   beforeAll(async () => {

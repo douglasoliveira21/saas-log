@@ -803,6 +803,7 @@ model Customer {
   blockReleasedById   String?    @map("block_released_by_id") @db.Uuid
   /// Limite de crédito para vendas a prazo (boleto, cheque); nulo = sem controle.
   creditLimit       Decimal?     @map("credit_limit") @db.Decimal(14, 2)
+  creditApproved    Boolean      @default(false) @map("credit_approved")
   /// Validade mínima (dias restantes) dos lotes entregues a este cliente; nulo = qualquer lote dentro da validade.
   minShelfLifeDays  Int?         @map("min_shelf_life_days")
   createdAt         DateTime     @default(now()) @map("created_at")
@@ -812,6 +813,7 @@ model Customer {
   orders SalesOrder[]
   negotiations Negotiation[]
   quotes Quote[]
+  dueRules PaymentDueRule[]
 
   @@unique([tenantId, document])
   @@unique([tenantId, id])
@@ -838,6 +840,7 @@ model Salesperson {
   rules       CommissionRule[]
   commissions SalesCommission[]
   goals       SalesGoal[]
+  dueRules    PaymentDueRule[]
 
   @@unique([tenantId, id])
   @@unique([tenantId, userId])
@@ -869,6 +872,29 @@ model CommissionRule {
   @@map("commission_rules")
 }
 
+/// Dias de vencimento do boleto definidos pelo administrador. Sem vendedor e sem cliente = padrão da empresa.
+/// Prioridade na venda: cliente > vendedor > padrão. Índices únicos parciais na migração (uma regra por alvo).
+model PaymentDueRule {
+  id            String   @id @default(uuid()) @db.Uuid
+  tenantId      String   @map("tenant_id") @db.Uuid
+  salespersonId String?  @map("salesperson_id") @db.Uuid
+  customerId    String?  @map("customer_id") @db.Uuid
+  /// Dias do mês permitidos (1 a 31); mês mais curto usa o último dia.
+  days          Int[]
+  /// Antecedência mínima, em dias, entre a venda e o 1º vencimento.
+  minDays       Int      @default(1) @map("min_days")
+  /// Travada: só o administrador altera o vencimento no pedido.
+  locked        Boolean  @default(false)
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  salesperson Salesperson? @relation(fields: [tenantId, salespersonId], references: [tenantId, id], onDelete: Cascade)
+  customer    Customer?    @relation(fields: [tenantId, customerId], references: [tenantId, id], onDelete: Cascade)
+
+  @@index([tenantId])
+  @@map("payment_due_rules")
+}
+
 model SalesOrder {
   id             String       @id @default(uuid()) @db.Uuid
   tenantId       String       @map("tenant_id") @db.Uuid
@@ -890,6 +916,11 @@ model SalesOrder {
   installmentCount Int        @default(1) @map("installment_count")
   firstDueDate   DateTime?    @map("first_due_date") @db.Date
   installmentIntervalDays Int @default(30) @map("installment_interval_days")
+  /// Dia fixo do mês das parcelas (regra de vencimento); nulo = parcelas a cada `installmentIntervalDays` dias.
+  dueDay         Int?         @map("due_day")
+  paymentTermId  String?      @map("payment_term_id") @db.Uuid
+  paymentTermName String?     @map("payment_term_name")
+  paymentOffsets Int[]        @default([]) @map("payment_offsets")
   /// Identificador do app de venda em campo (idempotência do envio offline).
   clientRef      String?      @map("client_ref")
   status         OrderStatus  @default(DRAFT)
@@ -2085,6 +2116,7 @@ model Negotiation {
   fine          Decimal  @default(0) @db.Decimal(14, 2)
   discount      Decimal  @default(0) @db.Decimal(14, 2)
   totalAmount   Decimal  @map("total_amount") @db.Decimal(14, 2)
+  downPayment   Decimal  @default(0) @map("down_payment") @db.Decimal(14, 2)
   installments  Int
   firstDueDate  DateTime @map("first_due_date") @db.Date
   intervalDays  Int      @default(30) @map("interval_days")
@@ -2695,4 +2727,48 @@ model DriverTrackToken {
 
   @@index([tenantId, driverId])
   @@map("driver_track_tokens")
+}
+
+/// Condições em dias corridos após a venda. Uma condição pode ser exclusiva de um cliente.
+model PaymentTerm {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  name String
+  days Int[]
+  active Boolean @default(true)
+  sellerAvailable Boolean @default(false) @map("seller_available")
+  customerId String? @map("customer_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+  @@unique([tenantId, id])
+  @@index([tenantId, active])
+  @@map("payment_terms")
+}
+
+/// Livro de créditos: devolução positiva e utilização negativa; não representa entrada de dinheiro.
+model CustomerCreditEntry {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  customerId String @map("customer_id") @db.Uuid
+  orderId String? @map("order_id") @db.Uuid
+  returnId String? @map("return_id") @db.Uuid
+  titleId String? @map("title_id") @db.Uuid
+  amount Decimal @db.Decimal(14, 2)
+  reason String
+  createdById String? @map("created_by_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at")
+  @@unique([tenantId, returnId])
+  @@index([tenantId, customerId])
+  @@map("customer_credit_entries")
+}
+
+/// Arquivo do boleto efetivamente emitido pelo banco, vinculado à parcela; não é um recibo simulado.
+model TitleBoletoFile {
+  id String @id @default(uuid()) @db.Uuid
+  tenantId String @map("tenant_id") @db.Uuid
+  titleId String @map("title_id") @db.Uuid
+  content Bytes
+  createdAt DateTime @default(now()) @map("created_at")
+  @@unique([tenantId, titleId])
+  @@map("title_boleto_files")
 }

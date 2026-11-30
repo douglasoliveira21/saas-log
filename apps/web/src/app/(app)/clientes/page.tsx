@@ -9,6 +9,7 @@ import { docOrDash, formatPhone } from '@/lib/format';
 import { useSession } from '@/lib/session';
 import { PurchaseBadge, type PurchaseInfo } from '@/components/purchase-badge';
 import { CreditDialog } from '@/components/credit-dialog';
+import { CustomerDueRule } from '@/components/due-rules';
 
 interface Customer { id: string; kind: 'PF' | 'PJ'; name: string; document: string | null; email: string | null; phone: string | null; city: string | null; state: string | null; ibgeCode?: string | null; stateRegistration?: string | null; zipCode?: string | null; street?: string | null; number?: string | null; district?: string | null; active: boolean; priceTable?: string; salespersonId?: string | null; purchase?: PurchaseInfo }
 interface Seller { id: string; name: string; active: boolean }
@@ -28,6 +29,7 @@ export default function ClientesPage() {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
   const [credit, setCredit] = useState<Customer | null>(null);
+  const [dueRule, setDueRule] = useState<Customer | null>(null);
   const [sellers, setSellers] = useState<Seller[]>([]);
   useEffect(() => { if (can('sales.view_all') && can('commissions.view')) api<Seller[]>('/salespeople').then((s) => setSellers(s.filter((x) => x.active))).catch(() => undefined); }, [can]);
 
@@ -116,7 +118,7 @@ export default function ClientesPage() {
                   <td>{c.name}{c.priceTable === 'WHOLESALE' && <span className="badge" style={{ marginLeft: 6 }}>atacado</span>}</td><td>{c.kind}</td><td className="nowrap">{docOrDash(c.document)}</td><td className="contact-cell">{c.email || c.phone ? <>{c.email && <div className="ct-line" title={c.email}>{c.email}</div>}{c.phone && <div className="ct-line nowrap">{formatPhone(c.phone)}</div>}</> : '—'}</td>
                   <td>{[c.city, c.state].filter(Boolean).join('/') || '—'}</td>
                   <td><PurchaseBadge type={c.purchase?.type} daysSince={c.purchase?.daysSince} at="now" />{c.purchase && c.purchase.orders > 0 && <div className="muted" style={{ fontSize: '0.76rem' }}>{c.purchase.orders} pedido(s) · última {c.purchase.lastPurchaseAt ? new Date(c.purchase.lastPurchaseAt).toLocaleDateString('pt-BR') : '—'}</div>}</td>
-                  <td className="actions">{manage && <button className="btn sm" onClick={() => startEdit(c)} aria-label={`Editar ${c.name}`}>Editar</button>} <button className="btn sm" onClick={() => setCredit(c)}>Crédito</button> {manage && <button className="btn sm" onClick={() => toggle(c)}>{c.active ? 'Inativar' : 'Reativar'}</button>}</td>
+                  <td className="actions">{manage && <button className="btn sm" onClick={() => startEdit(c)} aria-label={`Editar ${c.name}`}>Editar</button>} <button className="btn sm" onClick={() => setCredit(c)}>Crédito</button> {can('company.manage') && <button className="btn sm" onClick={() => { setOk(''); setDueRule(c); }}>Vencimento</button>} {manage && <button className="btn sm" onClick={() => toggle(c)}>{c.active ? 'Inativar' : 'Reativar'}</button>}</td>
                 </tr>
               ))}
             </tbody>
@@ -124,6 +126,7 @@ export default function ClientesPage() {
         </div>
         <Pager page={page} pageSize={PAGE_SIZE} total={total} onPage={setPage} />
       </section>
+      {dueRule && <CustomerDueRule customer={dueRule} onClose={() => setDueRule(null)} onSaved={(m) => { setDueRule(null); setOk(m); }} />}
       {credit && <CreditDialog customerId={credit.id} customerName={credit.name} canManage={can('credit.manage')} canEditCustomer={manage} onClose={() => setCredit(null)} />}
     </>
   );

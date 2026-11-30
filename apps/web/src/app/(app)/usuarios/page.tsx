@@ -59,9 +59,17 @@ export default function UsuariosPage() {
     try { await api(`/users/${id}`, 'PATCH', body); load(); } catch (err) { setError((err as Error).message); }
   }
 
+  function exportUsers() {
+    const safe = (v: string) => '"' + (/^[=+@\-]/.test(v) ? "'" + v : v).replace(/"/g, '""') + '"';
+    const lines = [['Nome', 'E-mail corporativo / acesso', 'Função', 'Situação'], ...(members ?? []).map(m => [m.user.name, m.user.email, m.role.name, m.status === 'ACTIVE' ? 'Ativo' : 'Bloqueado'])];
+    const url = URL.createObjectURL(new Blob(['\uFEFF' + lines.map(r => r.map(safe).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a'); a.href = url; a.download = 'usuarios-acessos.csv'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
   return (
     <>
       <PageHeader title="Usuários e papéis" description={<>Permissões são verificadas no servidor a cada requisição.</>} actions={<>
+          <button className="btn" disabled={!members} onClick={exportUsers}>Exportar usuários</button>
           {manage && <button className="btn primary" onClick={() => { setInviting(true); setAdding(false); }}><Plus aria-hidden />Convidar por e-mail</button>}
           {manage && <button className="btn" onClick={() => { setAdding(true); setInviting(false); }}>Adicionar com senha provisória</button>}
         </>} />

@@ -33,6 +33,7 @@ describe('Forma de pagamento da venda (boleto: parcelas e vencimento)', () => {
     const p = (await owner.post('/api/products').set(H).send({ sku: `PG-${uid()}`, name: 'Item', suggestedPrice: price, costPrice: 1 }).expect(201)).body.id;
     await owner.post('/api/stock/movements').set(H).send({ productId: p, warehouseId: wh, type: 'PURCHASE_ENTRY', quantity: qty }).expect(201);
     const c = (await owner.post('/api/customers').set(H).send({ kind: 'PF', name: `Cli ${uid()}` }).expect(201)).body.id;
+    await owner.put(`/api/customers/${c}/credit-approval`).set(H).send({ approved: true }).expect(200);
     return owner.post('/api/sales/orders').set(H).send({ customerId: c, warehouseId: wh, items: [{ productId: p, quantity: qty, unitPrice: price }], ...pay });
   }
   const titles = async (orderId: string) => (await owner.get(`/api/sales/orders/${orderId}`).expect(200)).body.installments as any[];

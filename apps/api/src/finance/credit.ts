@@ -1,6 +1,6 @@
 import { Body, Controller, Get, Injectable, NotFoundException, Param, ParseUUIDPipe, Put } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
-import { IsInt, IsNumber, IsOptional, Max, Min, ValidateIf } from 'class-validator';
+import { IsBoolean, IsInt, IsNumber, IsOptional, Max, Min, ValidateIf } from 'class-validator';
 import { AuditService } from '../audit/audit.service';
 import { AuthContext, CurrentAuth, RequirePermissions } from '../common/auth';
 import { fromCents, toCents } from '../commissions/commissions.service';
@@ -11,11 +11,11 @@ const DAY = 86_400_000;
 /** Formas de pagamento que dependem de o cliente pagar depois (consomem o limite de crédito). Sem forma informada, por prudência, conta. */
 export const CREDIT_METHODS = ['BOLETO', 'CHECK', 'OTHER'];
 
-export interface CreditInfo { notifyOptOut: boolean; minShelfLifeDays: number | null; limit: string | null; exposure: string; available: string | null; overdue: string; openTitles: number }
+export interface CreditInfo { creditApproved: boolean; notifyOptOut: boolean; minShelfLifeDays: number | null; limit: string | null; exposure: string; available: string | null; overdue: string; openTitles: number }
 
 /** Exposição = contas a receber em aberto do cliente (vencidas ou a vencer, menos o que já foi pago). */
 export async function creditInfo(tx: Tx, tenantId: string, customerId: string): Promise<CreditInfo> {
-  const c = await tx.customer.findFirst({ where: { id: customerId, tenantId }, select: { creditLimit: true, minShelfLifeDays: true, notifyOptOut: true } });
+  const c = await tx.customer.findFirst({ where: { id: customerId, tenantId }, select: { creditApproved: true, creditLimit: true, minShelfLifeDays: true, notifyOptOut: true } });
   if (!c) throw new NotFoundException('Cliente não encontrado.');
   const g = await tx.financialTitle.aggregate({ where: { tenantId, customerId, direction: 'RECEIVABLE', status: { in: ['OPEN', 'PARTIAL'] } }, _sum: { amount: true, paidPrincipal: true }, _count: { _all: true } });
   const today = new Date(Math.floor((Date.now() - 3 * 3_600_000) / DAY) * DAY);
@@ -23,7 +23,7 @@ export async function creditInfo(tx: Tx, tenantId: string, customerId: string): 
   const exposure = toCents(g._sum.amount ?? 0) - toCents(g._sum.paidPrincipal ?? 0);
   const overdue = toCents(od._sum.amount ?? 0) - toCents(od._sum.paidPrincipal ?? 0);
   const limit = c.creditLimit === null ? null : toCents(c.creditLimit);
-  return { notifyOptOut: c.notifyOptOut, minShelfLifeDays: c.minShelfLifeDays, limit: limit === null ? null : fromCents(limit), exposure: fromCents(exposure), available: limit === null ? null : fromCents(limit - exposure), overdue: fromCents(overdue), openTitles: g._count._all };
+  return { creditApproved: c.creditApproved, notifyOptOut: c.notifyOptOut, minShelfLifeDays: c.minShelfLifeDays, limit: limit === null ? null : fromCents(limit), exposure: fromCents(exposure), available: limit === null ? null : fromCents(limit - exposure), overdue: fromCents(overdue), openTitles: g._count._all };
 }
 
 /**
@@ -41,6 +41,8 @@ export async function creditCheck(tx: Tx, tenantId: string, customerId: string, 
 
 class ShelfDto { @IsOptional() @ValidateIf((o) => o.days !== null) @IsInt() @Min(0) @Max(3650) days: number | null }
 
+class ApprovalDto { @IsBoolean() approved: boolean; }
+
 class LimitDto {
   @IsOptional() @ValidateIf((o) => o.creditLimit !== null) @IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false }) @Min(0) @Max(1e9) creditLimit: number | null;
 }
@@ -50,6 +52,16 @@ export class CreditService {
   constructor(private readonly prisma: PrismaService, private readonly audit: AuditService) {}
 
   get(ctx: AuthContext, customerId: string) { return this.prisma.withContext(ctx, (tx) => creditInfo(tx, ctx.tenantId!, customerId)); }
+
+  approveCredit(ctx: AuthContext, customerId: string, approved: boolean) {
+    return this.prisma.withContext(ctx, async tx => {
+      const c = await tx.customer.findFirst({ where: { id: customerId, tenantId: ctx.tenantId! } });
+      if (!c) throw new NotFoundException('Cliente não encontrado.');
+      await tx.customer.update({ where: { id: customerId }, data: { creditApproved: approved } });
+      await this.audit.record(tx, ctx, { action: 'customers.credit_approval_set', entity: 'customer', entityId: customerId, metadata: { before: c.creditApproved, approved } });
+      return creditInfo(tx, ctx.tenantId!, customerId);
+    });
+  }
 
   setLimit(ctx: AuthContext, customerId: string, limit: number | null) {
     return this.prisma.withContext(ctx, async (tx) => {
@@ -86,6 +98,9 @@ export class CreditController {
 
   @Get(':id/credit') @RequirePermissions('customers.view')
   get(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string) { return this.svc.get(ctx, id); }
+
+  @Put(':id/credit-approval') @RequirePermissions('credit.manage')
+  approve(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ApprovalDto) { return this.svc.approveCredit(ctx, id, dto.approved); }
 
   @Put(':id/credit-limit') @RequirePermissions('credit.manage')
   set(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: LimitDto) { return this.svc.setLimit(ctx, id, dto.creditLimit ?? null); }

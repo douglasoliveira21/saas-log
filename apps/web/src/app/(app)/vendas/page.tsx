@@ -1,29 +1,38 @@
 'use client';
 
 import { FileText, Plus, Printer, Search, ShoppingCart, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
-import { brl, dateBr, ORDER_STATUS } from '@/lib/format';
+import { type Address, brl, dateBr, formatPhone, fullAddress, ORDER_STATUS } from '@/lib/format';
+import { useDueRule } from '@/components/due-rules';
 import { useUi, PageHeader, Alert, Skeleton, EmptyState, Dialog, Pager } from '@/components/ui';
 import type { CreditInfo } from '@/components/credit-dialog';
-import { boletoPreview, FLOW, PAYMENT_LABEL, STATUS_INFO, SUMMARY_GROUPS } from '@/lib/order-flow';
+import { boletoPreview, DUE_SOURCE, FLOW, PAYMENT_LABEL, previewDueDay, STATUS_INFO, SUMMARY_GROUPS } from '@/lib/order-flow';
 import { useSession } from '@/lib/session';
 import { PurchaseBadge, purchaseHint, type PurchaseInfo, type PurchaseType } from '@/components/purchase-badge';
 import { FISCAL_LABEL, FiscalChoicePicker, FiscalPreviewDialog, type FiscalChoice } from './fiscal';
 import { printOrder } from './print';
+import { BoletoActions, DeliveryProofs, printPackage } from './documents';
+import type { PaymentTerm } from '@/components/payment-terms';
 
 interface OrderRow { paymentMethod?: string | null; id: string; number: number; status: string; channel: string; total: string; createdAt: string; customerType?: PurchaseType | null; dispatchDate?: string | null; dispatchDeferred?: boolean; customer: { name: string }; salesperson: { name: string } | null }
 interface Detail extends OrderRow {
+  paymentTermId?: string | null; paymentTermName?: string | null; paymentOffsets?: number[];
   priceTable?: string;
+  dueDay?: number | null;
+  customer: Address & { name: string; stateRegistration?: string | null; phone?: string | null; email?: string | null };
+  salesperson: { id: string; name: string } | null;
   confirmedAt?: string | null; pickingStartedAt?: string | null; packedAt?: string | null; shippedAt?: string | null; deliveredAt?: string | null; fulfillmentNote?: string | null;
   fulfillment?: { pickingBy: string | null; packedBy: string | null };
   fiscalDocuments?: { id: string; model: string; number: number | null; series: number | null; status: string; accessKey: string | null; environment: string }[];
-  customerId: string; warehouseId: string; fiscalDocType: FiscalChoice; installmentCount: number; firstDueDate: string | null; installmentIntervalDays: number; installments: { id: string; installmentNo: number; installmentTotal: number; dueDate: string; amount: string; status: string }[]; notes?: string | null; subtotal: string; discountTotal: string; shipping: string; approvalReason: string | null; cancelReason: string | null; warehouse: { code: string };
+  customerId: string; warehouseId: string; fiscalDocType: FiscalChoice; installmentCount: number; firstDueDate: string | null; installmentIntervalDays: number; installments: { id: string; hasBoleto?: boolean; cancelReason?: string | null; installmentNo: number; installmentTotal: number; dueDate: string; amount: string; status: string }[]; notes?: string | null; subtotal: string; discountTotal: string; shipping: string; approvalReason: string | null; cancelReason: string | null; warehouse: { code: string };
   items: { id: string; productId: string; quantity: number; unitPrice: string; discountPct: string; total: string; returnedQty: number; costSnapshot?: string | null; product: { sku: string; name: string } }[];
 }
 interface Product { id: string; sku: string; name: string; suggestedPrice: string | null; wholesalePrice?: string | null }
-interface Customer { id: string; name: string; kind?: string; document?: string | null; priceTable?: string }
+interface Customer extends Address { id: string; name: string; kind?: string; document?: string | null; priceTable?: string }
 interface Seller { id: string; name: string; active: boolean }
+/** Condição de boleto já gravada no rascunho em edição. */
+interface SavedDue { customerId: string; firstDueDate: string; dueDay: number | null }
 interface Warehouse { id: string; code: string; name: string; active: boolean }
 interface Line { productId: string; quantity: string; unitPrice: string; discountPct: string }
 
@@ -48,12 +57,16 @@ export default function VendasPage() {
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [step, setStep] = useState(0);
-  const [form, setForm] = useState<{ id?: string } | null>(null);
+  const [form, setForm] = useState<{ id?: string; saved?: SavedDue | null } | null>(null);
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [whs, setWhs] = useState<Warehouse[]>([]);
   const [lines, setLines] = useState<Line[]>([{ productId: '', quantity: '1', unitPrice: '', discountPct: '' }]);
-  const [meta, setMeta] = useState({ priceTable: 'RETAIL', salespersonId: '', customerId: '', warehouseId: '', channel: 'DIRECT', shipping: '', notes: '', fiscalDocType: 'NONE' as FiscalChoice, paymentMethod: '', installments: '1', firstDueDate: '', intervalDays: '30' });
+  const [meta, setMeta] = useState({ paymentTermId: '', priceTable: 'RETAIL', salespersonId: '', customerId: '', warehouseId: '', channel: 'DIRECT', shipping: '', notes: '', fiscalDocType: 'NONE' as FiscalChoice, paymentMethod: '', installments: '1', firstDueDate: '', intervalDays: '30' });
+  const [terms, setTerms] = useState<{ configured: boolean; items: PaymentTerm[] }>({ configured: false, items: [] });
+  const [selected, setSelected] = useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [batchResults, setBatchResults] = useState<{ id: string; ok: boolean; message: string }[]>([]);
   const [credit, setCredit] = useState<CreditInfo | null>(null);
   const [profile, setProfile] = useState<PurchaseInfo | null>(null);
   const [cutoff, setCutoff] = useState<{ enabled: boolean; cutoffTime: string | null; businessDaysOnly: boolean; dispatchDate: string | null; deferred: boolean } | null>(null);
@@ -78,8 +91,40 @@ export default function VendasPage() {
   useEffect(() => {
     setProfile(null);
     setCredit(null);
-    if (form && meta.customerId) { api<PurchaseInfo>(`/customers/${meta.customerId}/purchase-profile`).then(setProfile).catch(() => undefined); api<CreditInfo>(`/customers/${meta.customerId}/credit`).then(setCredit).catch(() => undefined); }
+    let active = true;
+    if (form && meta.customerId) { api<PurchaseInfo>(`/customers/${meta.customerId}/purchase-profile`).then(r => { if (active) setProfile(r); }).catch(() => undefined); api<CreditInfo>(`/customers/${meta.customerId}/credit`).then(r => { if (active) setCredit(r); }).catch(() => undefined); }
+    return () => { active = false; };
   }, [form, meta.customerId]);
+
+  useEffect(() => {
+    if (!form || !meta.customerId) return;
+    let active = true;
+    api<typeof terms>(`/payment-terms?customerId=${meta.customerId}`).then(r => { if (active) setTerms(r); }).catch(e => { if (active) setError(e.message); });
+    return () => { active = false; };
+  }, [!!form, meta.customerId]);
+  const term = terms.items.find(t => t.id === meta.paymentTermId);
+  useEffect(() => {
+    if (!term || meta.paymentMethod !== 'BOLETO') return;
+    const now = new Date(); const today = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+    setMeta(m => ({ ...m, installments: String(term.days.length), firstDueDate: new Date(today.getTime() + term.days[0] * 86400000).toISOString().slice(0, 10) }));
+  }, [term?.id, meta.paymentMethod]);
+
+  // regra de vencimento do boleto: preenche a data e, quando travada, impede a alteração
+  const due = useDueRule(form && meta.paymentMethod === 'BOLETO' ? meta.customerId : '', meta.salespersonId);
+  const savedDue = form?.saved && form.saved.customerId === meta.customerId ? form.saved : null;
+  const dueLocked = !!due?.rule?.locked && !due.canOverride;
+  const autoDue = useRef('');
+  useEffect(() => {
+    if (!due || meta.paymentTermId) return;
+    const suggested = due.dates[0] ?? '';
+    const previous = autoDue.current;
+    autoDue.current = suggested;
+    setMeta((m) => {
+      if (dueLocked) return savedDue && m.firstDueDate === savedDue.firstDueDate ? m : { ...m, firstDueDate: suggested, intervalDays: '30' };
+      // data digitada pela pessoa é mantida; só troca o que foi preenchido pela regra
+      return m.firstDueDate && m.firstDueDate !== previous ? m : { ...m, firstDueDate: suggested };
+    });
+  }, [due]);
 
   const open = useCallback(async (id: string) => { setError(''); try { setDetail(await api<Detail>(`/sales/orders/${id}`)); } catch (e) { setError((e as Error).message); } }, []);
 
@@ -89,9 +134,9 @@ export default function VendasPage() {
   };
 
   function startForm(d?: Detail) {
-    setError(''); setStep(0);
-    setForm({ id: d?.id });
-    setMeta(d ? { priceTable: d.priceTable ?? 'RETAIL', salespersonId: '', customerId: d.customerId, warehouseId: d.warehouseId, channel: d.channel, shipping: String(Number(d.shipping) || ''), notes: d.notes ?? '', fiscalDocType: d.fiscalDocType ?? 'NONE', paymentMethod: d.paymentMethod ?? '', installments: String(d.installmentCount ?? 1), firstDueDate: d.firstDueDate?.slice(0, 10) ?? '', intervalDays: String(d.installmentIntervalDays ?? 30) } : { priceTable: customers[0]?.priceTable ?? 'RETAIL', salespersonId: '', customerId: customers[0]?.id ?? '', warehouseId: whs[0]?.id ?? '', channel: 'DIRECT', shipping: '', notes: '', fiscalDocType: 'NONE', paymentMethod: '', installments: '1', firstDueDate: '', intervalDays: '30' });
+    setError(''); setStep(0); autoDue.current = '';
+    setForm({ id: d?.id, saved: d?.firstDueDate ? { customerId: d.customerId, firstDueDate: d.firstDueDate.slice(0, 10), dueDay: d.dueDay ?? null } : null });
+    setMeta(d ? { paymentTermId: d.paymentTermId ?? '', priceTable: d.priceTable ?? 'RETAIL', salespersonId: d.salesperson && (!sellers.length || sellers.some((s) => s.id === d.salesperson!.id)) ? d.salesperson.id : '', customerId: d.customerId, warehouseId: d.warehouseId, channel: d.channel, shipping: String(Number(d.shipping) || ''), notes: d.notes ?? '', fiscalDocType: d.fiscalDocType ?? 'NONE', paymentMethod: d.paymentMethod ?? '', installments: String(d.installmentCount ?? 1), firstDueDate: d.firstDueDate?.slice(0, 10) ?? '', intervalDays: String(d.installmentIntervalDays ?? 30) } : { paymentTermId: '', priceTable: customers[0]?.priceTable ?? 'RETAIL', salespersonId: '', customerId: customers[0]?.id ?? '', warehouseId: whs[0]?.id ?? '', channel: 'DIRECT', shipping: '', notes: '', fiscalDocType: 'NONE', paymentMethod: '', installments: '1', firstDueDate: '', intervalDays: '30' });
     setLines(d ? d.items.map((i) => ({ productId: i.productId, quantity: String(i.quantity), unitPrice: i.unitPrice, discountPct: String(Number(i.discountPct) || '') })) : [{ productId: '', quantity: '1', unitPrice: '', discountPct: '' }]);
   }
 
@@ -99,9 +144,9 @@ export default function VendasPage() {
     setError(''); setOk('');
     if (!meta.paymentMethod) { setStep(2); setError('Escolha a forma de pagamento.'); return; }
     if (meta.paymentMethod === 'BOLETO' && !meta.firstDueDate) { setStep(2); setError('Boleto: informe a data de vencimento da primeira parcela.'); return; }
-    const { installments, firstDueDate, intervalDays, ...rest } = meta;
+    const { installments, firstDueDate, intervalDays, paymentTermId, ...rest } = meta;
     const body = {
-      ...rest, salespersonId: rest.salespersonId || undefined, ...(meta.paymentMethod === 'BOLETO' ? { installments: Number(installments) || 1, firstDueDate, intervalDays: Number(intervalDays) || 30 } : {}), shipping: num(meta.shipping) ?? 0, notes: meta.notes || undefined,
+      ...rest, paymentTermId: meta.paymentMethod === 'BOLETO' ? paymentTermId || undefined : undefined, salespersonId: rest.salespersonId || undefined, ...(meta.paymentMethod === 'BOLETO' ? { installments: Number(installments) || 1, firstDueDate, intervalDays: Number(intervalDays) || 30 } : {}), shipping: num(meta.shipping) ?? 0, notes: meta.notes || undefined,
       items: lines.filter((l) => l.productId).map((l) => ({ productId: l.productId, quantity: Number(l.quantity), unitPrice: num(l.unitPrice), discountPct: num(l.discountPct) })),
     };
     try {
@@ -174,7 +219,36 @@ export default function VendasPage() {
     return { items, sub, disc: sub - total, total: total + (num(meta.shipping) ?? 0) };
   }, [lines, meta.shipping]);
 
-  const plan = meta.paymentMethod === 'BOLETO' ? boletoPreview(Math.round(calc.total * 100), Math.max(1, Math.min(36, Number(meta.installments) || 1)), meta.firstDueDate, Math.max(1, Number(meta.intervalDays) || 30)) : [];
+  const interval = Math.max(1, Number(meta.intervalDays) || 30);
+  const dueDay = previewDueDay(due, meta.firstDueDate, interval, savedDue);
+  const manualPlan = meta.paymentMethod === 'BOLETO' ? boletoPreview(Math.round(calc.total * 100), Math.max(1, Math.min(36, Number(meta.installments) || 1)), meta.firstDueDate, interval, dueDay) : [];
+  const plan = term && meta.paymentMethod === 'BOLETO' && meta.firstDueDate ? term.days.map((day, i) => ({ due: new Date(Date.parse(`${meta.firstDueDate}T00:00:00Z`) + (day - term.days[0]) * 86400000).toISOString().slice(0, 10), cents: i === term.days.length - 1 ? Math.round(calc.total * 100) - Math.floor(Math.round(calc.total * 100) / term.days.length) * i : Math.floor(Math.round(calc.total * 100) / term.days.length) })) : manualPlan;
+  const chosen = customers.find((c) => c.id === meta.customerId);
+
+  async function batchFiscal(action: 'PREPARE' | 'TRANSMIT') {
+    if (action === 'TRANSMIT' && !await ui.confirm({ title: 'Transmitir documentos selecionados', message: 'As notas serão enviadas à SEFAZ no ambiente configurado de cada estabelecimento. Em produção, isso gera documentos fiscais reais. Confira os pedidos antes de continuar.', confirmLabel: 'Transmitir notas' })) return;
+    setBatchBusy(true); setBatchResults([]); setError('');
+    try {
+      // Uma venda por chamada mantém o progresso visível e evita timeout de lotes grandes no proxy.
+      const results: typeof batchResults = [];
+      for (const id of selected) {
+        try { const r = await api<{ results: typeof batchResults }>('/sales/batch-fiscal', 'POST', { orderIds: [id], action }); results.push(...r.results); }
+        catch (e) { results.push({ id, ok: false, message: (e as Error).message }); }
+        setBatchResults([...results]);
+      }
+      load();
+    } finally { setBatchBusy(false); }
+  }
+  async function packagePrint(ids: string[]) {
+    const f = await ui.form({ title: 'Imprimir documentos', message: 'Selecione os documentos. Notas precisam estar autorizadas; boletos precisam do PDF emitido pelo banco anexado à parcela.', confirmLabel: 'Preparar impressão', fields: [
+      { name: 'orders', label: 'Pedidos de venda', type: 'select', defaultValue: 'yes', options: [{ value: 'yes', label: 'Incluir' }, { value: 'no', label: 'Não incluir' }] },
+      { name: 'fiscal', label: 'NF-e / NFC-e autorizadas', type: 'select', defaultValue: 'yes', options: [{ value: 'yes', label: 'Incluir' }, { value: 'no', label: 'Não incluir' }] },
+      { name: 'boletos', label: 'Boletos bancários anexados', type: 'select', defaultValue: 'yes', options: [{ value: 'yes', label: 'Incluir' }, { value: 'no', label: 'Não incluir' }] },
+    ] });
+    if (!f) return;
+    setBatchBusy(true);
+    try { const errors = await printPackage(ids, { orders: f.orders === 'yes', fiscal: f.fiscal === 'yes', boletos: f.boletos === 'yes' }); if (errors.length) setError(errors.join(' ')); } catch (e) { setError((e as Error).message); } finally { setBatchBusy(false); }
+  }
 
   return (
     <>
@@ -197,12 +271,13 @@ export default function VendasPage() {
             <h3>Quem compra e de onde sai</h3>
             <p className="sub">Escolha o cliente e o depósito que vai separar os produtos.</p>
             <div className="form-grid">
-              <CustomerPicker customers={customers} value={meta.customerId} onSelect={(c) => { if (c && !customers.some((x) => x.id === c.id)) setCustomers((current) => [...current, c]); changeTable(c?.priceTable === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL', { customerId: c?.id ?? '' }); }} />
+              <CustomerPicker customers={customers} value={meta.customerId} onSelect={(c) => { if (c && !customers.some((x) => x.id === c.id)) setCustomers((current) => [...current, c]); changeTable(c?.priceTable === 'WHOLESALE' ? 'WHOLESALE' : 'RETAIL', { customerId: c?.id ?? '', paymentTermId: '', firstDueDate: '' }); }} />
               <div><label htmlFor="w">Depósito de saída *</label><select id="w" value={meta.warehouseId} onChange={(e) => setMeta({ ...meta, warehouseId: e.target.value })}><option value="">Selecione…</option>{whs.map((w) => <option key={w.id} value={w.id}>{w.code} — {w.name}</option>)}</select></div>
               <div><label htmlFor="pt">Tabela de preço</label><select id="pt" value={meta.priceTable} onChange={(e) => changeTable(e.target.value)}><option value="RETAIL">Varejo</option><option value="WHOLESALE">Atacado</option></select></div>
               <div><label htmlFor="sp">Vendedor</label>{sellers.length > 0 ? <select id="sp" value={meta.salespersonId} onChange={(e) => setMeta({ ...meta, salespersonId: e.target.value })}><option value="">{me.user.name} (você)</option>{sellers.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}</select> : <input id="sp" value={me.user.name} readOnly aria-readonly="true" title="A venda é registrada em nome de quem está logado." />}</div>
               <div><label htmlFor="ch">Como o pedido chegou</label><select id="ch" value={meta.channel} onChange={(e) => setMeta({ ...meta, channel: e.target.value })}>{CHANNELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
             </div>
+            {chosen && <p className="muted" style={{ margin: '12px 0 0' }}><b>Endereço do cliente:</b> {fullAddress(chosen) || 'não cadastrado (complete em Clientes)'}</p>}
             {profile && <div className="alert info" role="status" style={{ marginTop: 12 }}><PurchaseBadge type={profile.type} daysSince={profile.daysSince} />&nbsp;{purchaseHint(profile)}</div>}
           </div></div>
           )}
@@ -229,13 +304,23 @@ export default function VendasPage() {
             <h3>Forma de pagamento</h3>
             <p className="sub">Como o cliente vai pagar. No boleto, informe em quantas parcelas e o vencimento: as contas a receber são criadas quando o pedido for confirmado.</p>
             <div className="form-grid">
-              <div><label htmlFor="pm">Forma de pagamento *</label><select id="pm" value={meta.paymentMethod} onChange={(e) => setMeta({ ...meta, paymentMethod: e.target.value })}><option value="">Selecione…</option>{Object.entries(PAYMENT_LABEL).map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>
-              {meta.paymentMethod === 'BOLETO' && <>
+              <div><label htmlFor="pm">Forma de pagamento *</label><select id="pm" value={meta.paymentMethod} onChange={(e) => setMeta({ ...meta, paymentMethod: e.target.value })}><option value="">Selecione…</option>{Object.entries(PAYMENT_LABEL).map(([v, l]) => <option key={v} value={v} disabled={credit?.creditApproved === false && ['BOLETO', 'CHECK', 'OTHER'].includes(v)}>{l}</option>)}</select></div>
+              {meta.paymentMethod === 'BOLETO' && <div><label>Condição de pagamento</label><select value={meta.paymentTermId} onChange={e => setMeta({ ...meta, paymentTermId: e.target.value, firstDueDate: '' })}><option value="">{can('company.manage') || !terms.configured ? 'Informar vencimentos manualmente' : 'Selecione uma condição autorizada'}</option>{terms.items.filter(t => t.active).map(t => <option key={t.id} value={t.id}>{t.name} — {t.days.join('/')} dias</option>)}</select></div>}
+              {credit?.creditApproved === false && <Alert kind="warn">Cliente liberado somente para venda à vista. Solicite aprovação à administração em Clientes → Crédito.</Alert>}
+              {meta.paymentMethod === 'BOLETO' && !meta.paymentTermId && <>
                 <div><label htmlFor="pi">Parcelas *</label><select id="pi" value={meta.installments} onChange={(e) => setMeta({ ...meta, installments: e.target.value })}>{Array.from({ length: 36 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n === 1 ? '1x (à vista no boleto)' : `${n}x`}</option>)}</select></div>
-                <div><label htmlFor="pd">Vencimento da 1ª parcela *</label><input id="pd" type="date" min={new Date().toISOString().slice(0, 10)} value={meta.firstDueDate} onChange={(e) => setMeta({ ...meta, firstDueDate: e.target.value })} /></div>
-                {Number(meta.installments) > 1 && <div><label htmlFor="pv">Dias entre as parcelas</label><input id="pv" inputMode="numeric" value={meta.intervalDays} onChange={(e) => setMeta({ ...meta, intervalDays: e.target.value })} /></div>}
+                <div><label htmlFor="pd">Vencimento da 1ª parcela *</label><input id="pd" type="date" min={new Date().toISOString().slice(0, 10)} value={meta.firstDueDate} disabled={dueLocked} onChange={(e) => setMeta({ ...meta, firstDueDate: e.target.value })} /></div>
+                {Number(meta.installments) > 1 && !dueLocked && <div><label htmlFor="pv">Dias entre as parcelas</label><input id="pv" inputMode="numeric" value={meta.intervalDays} onChange={(e) => setMeta({ ...meta, intervalDays: e.target.value })} />{dueDay && <small className="muted">30 = todo mês no dia {dueDay}</small>}</div>}
               </>}
             </div>
+            {meta.paymentMethod === 'BOLETO' && !meta.paymentTermId && due?.rule && (
+              <div className={`alert ${dueLocked ? 'warn' : 'info'}`} role="status" style={{ marginTop: 12 }}>
+                <div>Vence no(s) dia(s) <strong>{due.rule.days.join(', ')}</strong> ({DUE_SOURCE[due.rule.source]}).{' '}
+                  {dueLocked ? 'A data é definida pelo administrador e não pode ser alterada.' : due.rule.locked ? 'Travado para vendedores; como administrador, você pode alterar.' : 'Você pode escolher outra data.'}
+                  {!dueLocked && <div className="row" style={{ gap: 6, marginTop: 6 }}>{due.dates.slice(0, 4).map((d) => <button type="button" key={d} className={`btn sm ${meta.firstDueDate === d ? 'primary' : ''}`} onClick={() => setMeta({ ...meta, firstDueDate: d })}>{dateBr(d)}</button>)}</div>}
+                </div>
+              </div>
+            )}
             {credit?.limit != null && ['BOLETO', 'CHECK', 'OTHER'].includes(meta.paymentMethod) && (() => {
               const over = Math.round(calc.total * 100) > Math.round(Number(credit.available) * 100);
               return <div className={`alert ${over ? 'warn' : 'info'}`} role="status" style={{ marginTop: 12 }}><div>Crédito do cliente: limite {brl(credit.limit)}, em aberto {brl(credit.exposure)}, disponível <strong>{brl(credit.available ?? 0)}</strong>.{over ? ' Este pedido passa do limite: ele vai para aprovação de um gestor antes de ser confirmado.' : ' Este pedido cabe no limite.'}</div></div>;
@@ -255,6 +340,7 @@ export default function VendasPage() {
                 <div>Horário de corte das <strong>{cutoff.cutoffTime}</strong>{cutoff.businessDaysOnly ? ' (dias úteis)' : ''}: confirmado agora, este pedido {cutoff.deferred ? <>fica para <strong>{dateBr(cutoff.dispatchDate)}</strong> (passou do corte{cutoff.businessDaysOnly ? ' ou não é dia útil' : ''})</> : <>sai <strong>hoje</strong></>}. Pedidos de marketplace não seguem este corte.</div>
               </div>
             )}
+            <div style={{ marginTop: 12 }}><label htmlFor="sale-notes">Observações do vendedor / entrega</label><textarea id="sale-notes" rows={3} maxLength={1000} value={meta.notes} onChange={e => setMeta({ ...meta, notes: e.target.value })} placeholder="Ex.: cliente abre às 14h; solicitar desconto à administração." /></div>
             <FiscalChoicePicker value={meta.fiscalDocType} onChange={(v) => setMeta({ ...meta, fiscalDocType: v })} suggestion={suggestFiscal(customers.find((c) => c.id === meta.customerId))} />
           </div></div>
           )}
@@ -283,6 +369,7 @@ export default function VendasPage() {
         ))}
       </div>
 
+      {selected.length > 0 && <section className="card" style={{ marginBottom: 12 }}><div className="row"><strong>{selected.length} pedido(s) selecionado(s)</strong><button className="btn" disabled={batchBusy} onClick={() => packagePrint(selected)}>Imprimir selecionados</button>{can('fiscal.emit') && <><button className="btn" disabled={batchBusy} onClick={() => batchFiscal('PREPARE')}>Preparar notas</button><button className="btn primary" disabled={batchBusy} onClick={() => batchFiscal('TRANSMIT')}>Transmitir notas</button></>}<button className="btn" disabled={batchBusy} onClick={() => { setSelected([]); setBatchResults([]); }}>Limpar seleção</button>{batchBusy && <span role="status">Processando…</span>}</div>{batchResults.length > 0 && <ul>{batchResults.map(r => <li key={r.id}>{shown.find(o => o.id === r.id)?.number ? `Pedido #${shown.find(o => o.id === r.id)!.number}: ` : ''}{r.ok ? 'Concluído: ' : 'Erro: '}{r.message}</li>)}</ul>}</section>}
       <section className="card" style={{ marginBottom: 16 }}>
         <div className="toolbar">
           <div className="search"><Search aria-hidden /><input aria-label="Buscar pedido" placeholder="Buscar por nº ou cliente…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} /></div>
@@ -299,13 +386,13 @@ export default function VendasPage() {
         {rows && shown.length > 0 && (
           <div className="table-wrap">
             <table>
-              <thead><tr><th>Nº</th><th>Cliente</th><th>Situação</th><th className="hide-sm">O que fazer agora</th><th className="num">Total</th><th>Data</th><th /></tr></thead>
+              <thead><tr><th><input type="checkbox" aria-label="Selecionar pedidos desta página" checked={shown.length > 0 && shown.every(o => selected.includes(o.id))} disabled={batchBusy} onChange={e => setSelected(e.target.checked ? [...new Set([...selected, ...shown.map(o => o.id)])].slice(0, 100) : selected.filter(id => !shown.some(o => o.id === id)))} /></th><th>Nº</th><th>Cliente</th><th>Situação</th><th className="hide-sm">O que fazer agora</th><th className="num">Total</th><th>Data</th><th /></tr></thead>
               <tbody>
                 {shown.map((o) => {
                   const info = STATUS_INFO[o.status];
                   return (
                     <tr key={o.id} style={detail?.id === o.id ? { background: 'var(--brand-soft)' } : undefined}>
-                      <td><strong>#{o.number}</strong></td>
+                      <td><input type="checkbox" aria-label={`Selecionar pedido ${o.number}`} checked={selected.includes(o.id)} disabled={batchBusy || (!selected.includes(o.id) && selected.length >= 100)} onChange={e => setSelected(e.target.checked ? [...selected, o.id] : selected.filter(id => id !== o.id))} /></td><td><strong>#{o.number}</strong></td>
                       <td>{o.customer.name} <PurchaseBadge type={o.customerType} /><div className="muted" style={{ fontSize: '0.78rem' }}>{o.salesperson?.name ?? 'sem vendedor'}</div></td>
                       <td><span className={`badge dot ${info?.tone ?? ''}`}>{ORDER_STATUS[o.status]}</span></td>
                       <td className="hide-sm muted" style={{ fontSize: '0.82rem', maxWidth: 260 }}>{info?.short}</td>
@@ -339,6 +426,8 @@ export default function VendasPage() {
                   <button className="btn primary" onClick={() => act(() => api(`/sales/orders/${detail.id}/approve`, 'POST'), 'Pedido aprovado e confirmado.')}>Aprovar</button>
                   <button className="btn" onClick={async () => { const r = await ui.prompt({ title: 'Rejeitar pedido', label: 'Motivo da rejeição', multiline: true, confirmLabel: 'Rejeitar' }); if (r) void act(() => api(`/sales/orders/${detail.id}/reject`, 'POST', { reason: r }), 'Pedido devolvido a rascunho.'); }}>Rejeitar</button>
                 </>}
+                {can('sales.create') && <button className="btn" onClick={async () => { try { const r = await api<{ id: string }>(`/sales/orders/${detail.id}/duplicate`, 'POST'); const copy = await api<Detail>(`/sales/orders/${r.id}`); setDetail(null); startForm(copy); load(); setOk('Pedido duplicado em rascunho. Escolha o pagamento e confirme.'); } catch (e) { setError((e as Error).message); } }}>Duplicar pedido</button>}
+                <button className="btn" disabled={batchBusy} onClick={() => packagePrint([detail.id])}>Imprimir pedido, nota e boletos</button>
                 <button className="btn" onClick={async () => { try { if (!(await printOrder(detail.id))) setError('Libere pop-ups para imprimir.'); } catch (e) { setError((e as Error).message); } }}><Printer aria-hidden />Imprimir venda</button>
                 {['DRAFT', 'PENDING_APPROVAL', 'CONFIRMED', 'PICKING', 'PACKED'].includes(detail.status) && can('sales.create') && <button className="btn" onClick={() => cancel(detail)}>Cancelar pedido</button>}
                 {['SHIPPED', 'DELIVERED', 'CLOSED'].includes(detail.status) && can('sales.return') && <button className="btn" onClick={() => doReturn(detail)}>Registrar devolução</button>}
@@ -368,6 +457,10 @@ export default function VendasPage() {
             <div className="meta" style={{ marginBottom: 12 }}>
               <span><b>Cliente:</b> {detail.customer.name}</span><span><b>Depósito:</b> {detail.warehouse.code}</span><span><b>Vendedor:</b> {detail.salesperson?.name ?? '—'}</span><span><b>Data:</b> {dateBr(detail.createdAt)}</span>
             </div>
+            <div className="meta" style={{ marginBottom: 12 }}>
+              <span><b>Endereço do cliente:</b> {fullAddress(detail.customer) || 'não cadastrado'}</span>
+              {detail.customer.phone && <span><b>Telefone:</b> {formatPhone(detail.customer.phone)}</span>}
+            </div>
             <div className="row" style={{ marginBottom: 12 }}>
               <PurchaseBadge type={detail.customerType} />
               {detail.dispatchDate && <span className={`badge ${detail.dispatchDeferred ? 'warn' : ''}`} title={detail.dispatchDeferred ? 'Confirmado depois do horário de corte (ou fora de dia útil)' : 'Confirmado antes do horário de corte'}>Saída prevista: {dateBr(detail.dispatchDate)}{detail.dispatchDeferred ? ' · após o corte' : ''}</span>}
@@ -387,10 +480,12 @@ export default function VendasPage() {
                 ))}
               </div>
             )}
-            {detail.installments.length > 0 && <p className="muted" style={{ margin: '0 0 6px', fontSize: '0.82rem' }}>Cobrança: o sistema gera as parcelas a receber (abaixo e no Financeiro). A emissão do boleto bancário (registro no banco) não está integrada.</p>}
+            {detail.installments.length > 0 && <p className="muted" style={{ margin: '0 0 6px', fontSize: '0.82rem' }}>Cobrança: o sistema gera as parcelas a receber (abaixo e no Financeiro). Anexe o PDF do boleto emitido pelo banco para imprimir aqui ou junto com o pedido. Anexar não registra nem cancela cobranças no banco.</p>}
             {(detail.paymentMethod === 'BOLETO' || detail.installments.length > 0) && (detail.installments.length > 0
-              ? <div className="table-wrap" style={{ marginBottom: 12 }}><table><thead><tr><th>Parcela</th><th>Vencimento</th><th className="num">Valor</th><th>Situação</th></tr></thead><tbody>{detail.installments.map((t) => <tr key={t.id}><td>{t.installmentNo}/{t.installmentTotal}</td><td>{dateBr(t.dueDate)}</td><td className="num">{brl(t.amount)}</td><td><span className={`badge ${t.status === 'PAID' ? 'ok' : t.status === 'CANCELLED' ? 'danger' : ''}`}>{t.status === 'PAID' ? 'Paga' : t.status === 'PARTIAL' ? 'Paga em parte' : t.status === 'CANCELLED' ? 'Cancelada' : 'Em aberto'}</span></td></tr>)}</tbody></table></div>
+              ? <div className="table-wrap" style={{ marginBottom: 12 }}><table><thead><tr><th>Parcela</th><th>Vencimento</th><th className="num">Valor</th><th>Situação</th><th>Boleto</th></tr></thead><tbody>{detail.installments.map((t) => <tr key={t.id}><td>{t.installmentNo}/{t.installmentTotal}</td><td>{dateBr(t.dueDate)}</td><td className="num">{brl(t.amount)}</td><td><span className={`badge ${t.status === 'PAID' ? 'ok' : t.status === 'CANCELLED' ? 'danger' : ''}`}>{t.status === 'PAID' ? 'Paga' : t.status === 'PARTIAL' ? 'Paga em parte' : t.status === 'CANCELLED' ? t.cancelReason?.startsWith('Compensado') ? 'Compensada por crédito' : 'Cancelada' : 'Em aberto'}</span></td><td>{['OPEN', 'PARTIAL'].includes(t.status) && <BoletoActions orderId={detail.id} titleId={t.id} available={!!t.hasBoleto} editable={can('finance.manage')} onChanged={() => open(detail.id)} />}</td></tr>)}</tbody></table></div>
               : detail.firstDueDate && <p className="muted" style={{ marginTop: 0 }}>Boleto em {detail.installmentCount}x, 1º vencimento em {dateBr(detail.firstDueDate)}. As contas a receber são criadas quando o pedido for confirmado.</p>)}
+            <DeliveryProofs orderId={detail.id} />
+            {detail.notes && <p><strong>Observações do vendedor:</strong> {detail.notes}</p>}
             {detail.approvalReason && <Alert kind="warn">{detail.approvalReason}</Alert>}
             {detail.cancelReason && <Alert kind="error">Cancelado: {detail.cancelReason}</Alert>}
             <div className="table-wrap">

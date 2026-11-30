@@ -11,7 +11,7 @@ import { useSession } from '@/lib/session';
 interface OpenTitle { id: string; description: string; installmentNo: number; installmentTotal: number; dueDate: string; outstanding: string; daysLate: number; eligible: boolean; reason: string | null }
 interface NegRow { id: string; number: number; status: 'ACTIVE' | 'CANCELLED'; totalAmount: string; installments: number; firstDueDate: string; createdAt: string; customer: { name: string } }
 interface NegDetail extends NegRow {
-  originalAmount: string; interest: string; fine: string; discount: string; intervalDays: number; notes: string | null; cancelReason: string | null; customer: { id: string; name: string; document: string | null };
+  downPayment?: string; originalAmount: string; interest: string; fine: string; discount: string; intervalDays: number; notes: string | null; cancelReason: string | null; customer: { id: string; name: string; document: string | null };
   titles: { id: string; title: { description: string; dueDate: string; amount: string; status: string } }[];
   installmentsList: { id: string; installmentNo: number; installmentTotal: number; dueDate: string; amount: string; status: string }[];
   orders: { id: string; number: number; fiscalDocType: string; fiscalDocuments: { id: string; model: string; status: string; number: number | null; series: number | null; splitIndex: number | null; splitTotal: number | null }[] }[];
@@ -25,7 +25,7 @@ const DOC_STATUS: Record<string, string> = { DRAFT: 'Rascunho', PENDING_VALIDATI
 export function NegotiationDialog({ customerId, customerName, onClose, onDone }: { customerId: string; customerName: string; onClose: () => void; onDone: (id: string) => void }) {
   const [titles, setTitles] = useState<OpenTitle[] | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
-  const [f, setF] = useState({ interest: '', fine: '', discount: '', installments: '1', firstDueDate: '', intervalDays: '30', notes: '' });
+  const [f, setF] = useState({ downPayment: '', downPercent: '', interest: '', fine: '', discount: '', installments: '1', firstDueDate: '', intervalDays: '30', notes: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -35,18 +35,20 @@ export function NegotiationDialog({ customerId, customerName, onClose, onDone }:
 
   const original = useMemo(() => Math.round((titles ?? []).filter((t) => picked.has(t.id)).reduce((s, t) => s + Number(t.outstanding), 0) * 100), [titles, picked]);
   const total = original + Math.round(num(f.interest) * 100) + Math.round(num(f.fine) * 100) - Math.round(num(f.discount) * 100);
+  const downCents = f.downPercent.trim() ? Math.round(Math.max(0, total) * num(f.downPercent) / 100) : Math.round(num(f.downPayment) * 100);
   const count = Math.max(1, Math.min(36, Math.floor(Number(f.installments)) || 1));
-  const plan = total > 0 ? boletoPreview(total, count, f.firstDueDate, Math.max(1, Math.floor(Number(f.intervalDays)) || 30)) : [];
+  const plan = total > 0 ? boletoPreview(Math.max(0, total - downCents), count, f.firstDueDate, Math.max(1, Math.floor(Number(f.intervalDays)) || 30)) : [];
 
   async function submit() {
     setError('');
     if (!picked.size) { setError('Escolha ao menos um título para negociar.'); return; }
     if (total <= 0) { setError('O valor negociado deve ser maior que zero.'); return; }
+    if (downCents < 0 || downCents >= total) { setError('A entrada deve ser menor que o total negociado.'); return; }
     if (!f.firstDueDate) { setError('Informe o vencimento da primeira parcela.'); return; }
     setBusy(true);
     try {
       const r = await api<{ id: string }>('/finance/negotiations', 'POST', {
-        customerId, titleIds: [...picked], interest: num(f.interest), fine: num(f.fine), discount: num(f.discount), installments: count, firstDueDate: f.firstDueDate, intervalDays: Number(f.intervalDays) || 30, notes: f.notes || undefined,
+        customerId, titleIds: [...picked], downPayment: downCents / 100, interest: num(f.interest), fine: num(f.fine), discount: num(f.discount), installments: count, firstDueDate: f.firstDueDate, intervalDays: Number(f.intervalDays) || 30, notes: f.notes || undefined,
       });
       onDone(r.id);
     } catch (e) { setError((e as Error).message); }
@@ -84,6 +86,7 @@ export function NegotiationDialog({ customerId, customerName, onClose, onDone }:
           <div><label htmlFor="ng-dis">Desconto (R$)</label><input id="ng-dis" inputMode="decimal" placeholder="0,00" value={f.discount} onChange={set('discount')} /></div>
         </div>
 
+        <div className="form-grid" style={{ marginTop: 12 }}><div><label>Entrada (%)</label><input inputMode="decimal" value={f.downPercent} onChange={e => { const pct = num(e.target.value); setF({ ...f, downPercent: e.target.value, downPayment: (Math.max(0, total) * pct / 10000).toFixed(2) }); }} /></div><div><label>Entrada (R$), a vencer hoje</label><input inputMode="decimal" value={f.downPercent.trim() ? (downCents / 100).toFixed(2) : f.downPayment} onChange={e => setF({ ...f, downPayment: e.target.value, downPercent: '' })} /><small className="muted">Gera uma conta a receber; a entrada só é paga após a baixa no Financeiro.</small></div></div>
         <h3 style={{ margin: '16px 0 8px' }}>3. Novas parcelas (boleto)</h3>
         <div className="form-grid">
           <div><label htmlFor="ng-n">Parcelas</label><select id="ng-n" value={f.installments} onChange={set('installments')}>{Array.from({ length: 36 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}x</option>)}</select></div>
@@ -94,16 +97,16 @@ export function NegotiationDialog({ customerId, customerName, onClose, onDone }:
         {plan.length > 0 && (
           <div className="table-wrap" style={{ marginTop: 12 }}><table>
             <thead><tr><th>Parcela</th><th>Vencimento</th><th className="num">Valor</th></tr></thead>
-            <tbody>{plan.map((p, i) => <tr key={i}><td>{i + 1}/{plan.length}</td><td>{dateBr(p.due)}</td><td className="num">{brl(p.cents / 100)}</td></tr>)}</tbody>
+            <tbody>{downCents > 0 && <tr><td>Entrada</td><td>Hoje</td><td className="num">{brl(downCents / 100)}</td></tr>}{plan.map((p, i) => <tr key={i}><td>{i + 1}/{plan.length}</td><td>{dateBr(p.due)}</td><td className="num">{brl(p.cents / 100)}</td></tr>)}</tbody>
           </table></div>
         )}
         <div className="totals-bar" style={{ marginTop: 12 }}>
-          <span>Original {brl(original / 100)}</span><span>+ Multa e juros {brl((num(f.fine) + num(f.interest)))}</span><span>− Desconto {brl(num(f.discount))}</span><span className="grand">Total negociado {brl(Math.max(total, 0) / 100)}</span>
+          <span>Original {brl(original / 100)}</span><span>Entrada {brl(downCents / 100)}</span><span>+ Multa e juros {brl((num(f.fine) + num(f.interest)))}</span><span>− Desconto {brl(num(f.discount))}</span><span className="grand">Total negociado {brl(Math.max(total, 0) / 100)}</span>
         </div>
       </div>
       <div className="modal-foot">
         <button className="btn" onClick={onClose}>Cancelar</button>
-        <button className={`btn primary ${busy ? 'loading' : ''}`} disabled={busy} onClick={submit}>Gerar negociação e boletos</button>
+        <button className={`btn primary ${busy ? 'loading' : ''}`} disabled={busy} onClick={submit}>Gerar negociação e parcelas</button>
       </div>
     </Dialog>
   );

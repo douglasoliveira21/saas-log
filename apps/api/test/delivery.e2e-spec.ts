@@ -53,7 +53,7 @@ describe('Roteirização e confirmação de entrega pelo motorista (canhoto obri
 
   /** Pedido embalado, pronto para entrega. */
   async function packed(t: T, customerId: string, status: 'PACKED' | 'SHIPPED' = 'PACKED') {
-    const o = (await t.owner.post('/api/sales/orders').set(H).send({ customerId, warehouseId: t.wh, items: [{ productId: t.productId, quantity: 2, unitPrice: 50 }] }).expect(201)).body;
+    const o = (await t.owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId, warehouseId: t.wh, items: [{ productId: t.productId, quantity: 2, unitPrice: 50 }] }).expect(201)).body;
     await t.owner.post(`/api/sales/orders/${o.id}/submit`).set(H).expect(200);
     for (const to of status === 'SHIPPED' ? ['PICKING', 'PACKED', 'SHIPPED'] : ['PICKING', 'PACKED']) await t.owner.post(`/api/sales/orders/${o.id}/advance`).set(H).send({ to }).expect(200);
     return o.id as string;
@@ -210,6 +210,12 @@ describe('Roteirização e confirmação de entrega pelo motorista (canhoto obri
       expect(proof.headers['content-type']).toBe('image/jpeg');
       expect(proof.headers['x-content-type-options']).toBe('nosniff');
       expect((proof.body as Buffer).equals(Buffer.from(img, 'base64'))).toBe(true);
+      const salesProofs = (await A.owner.get(`/api/sales/orders/${o}/delivery-proofs`).expect(200)).body;
+      const proofId = salesProofs[0].proofs[0].id;
+      const fromSale = await A.owner.get(`/api/sales/orders/${o}/delivery-proofs/${proofId}`).buffer(true).parse((res, cb) => { const chunks: Buffer[] = []; res.on('data', (d) => chunks.push(d)); res.on('end', () => cb(null, Buffer.concat(chunks))); }).expect(200);
+      expect((fromSale.body as Buffer).equals(Buffer.from(img, 'base64'))).toBe(true);
+      await B.owner.get(`/api/sales/orders/${o}/delivery-proofs/${proofId}`).expect(404);
+
       await A.drivers.joao.agent.get(`/api/delivery/my/stops/${stop}/proof`).expect(200);
       await A.drivers.maria.agent.get(`/api/delivery/my/stops/${stop}/proof`).expect(404); // outro motorista não vê
       await B.shipper.get(`/api/delivery/stops/${stop}/proof`).expect(404); // outra empresa não vê

@@ -409,7 +409,7 @@ th[aria-sort] .sort { opacity: 1; color: var(--brand); }
 .pick-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; max-height: 280px; overflow: auto; }
 .pick-list li { display: flex; gap: 8px; align-items: center; padding: 6px 4px; border-bottom: 1px solid var(--border); }
 
-/* ── Documento fiscal na venda: seletor NF-e / NFC-e e espelhos (DANFE A4 e cupom 80 mm) ── */
+/* ── Documento fiscal na venda: seletor NF-e / NFC-e e espelhos (DANFE e cupom em A4) ── */
 .fiscal-choice { border: 0; padding: 0; margin: 16px 0 0; min-width: 0; }
 .fiscal-choice legend { font-weight: 650; font-size: 0.95rem; padding: 0; margin-bottom: 8px; }
 .fiscal-choice-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
@@ -458,7 +458,7 @@ th[aria-sort] .sort { opacity: 1; color: var(--brand); }
 .danfe-items th, .danfe-items td { border: 1px solid #111; padding: 3px 5px; font-size: 10px; text-align: left; }
 .danfe-items th { background: #f2f2f2; font-size: 9px; text-transform: uppercase; }
 .danfe-items td.num, .danfe-items th.num { text-align: right; }
-.cupom { width: 302px; max-width: 100%; padding: 12px 10px; font-family: ui-monospace, 'Courier New', monospace; font-size: 11px; line-height: 1.35; }
+.cupom { width: 794px; max-width: 100%; padding: 20px; font-family: ui-monospace, 'Courier New', monospace; font-size: 11px; line-height: 1.35; }
 .cupom > *:not(.doc-watermark) { position: relative; z-index: 1; }
 .cupom hr { border: 0; border-top: 1px dashed #111; margin: 7px 0; }
 .cupom-c { text-align: center; }
@@ -476,7 +476,7 @@ th[aria-sort] .sort { opacity: 1; color: var(--brand); }
   body > *:not(.fiscal-print-root) { display: none !important; }
   .fiscal-print-root { display: block !important; }
   .fiscal-print-root .doc { box-shadow: none; margin: 0 auto; }
-  .fiscal-print-root .danfe { width: 100%; }
+  .fiscal-print-root .danfe, .fiscal-print-root .cupom { width: 100%; }
   @page { margin: 10mm; }
 }
 

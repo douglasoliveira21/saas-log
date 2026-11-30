@@ -32,6 +32,7 @@ class QuoteDto {
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @ValidateNested({ each: true }) @Type(() => QuoteItemDto) items: QuoteItemDto[];
 }
 class ConvertDto {
+  @IsOptional() @IsUUID() paymentTermId?: string;
   @IsIn(PAYMENT_METHODS) paymentMethod: (typeof PAYMENT_METHODS)[number];
   @IsOptional() @IsInt() @Min(1) @Max(36) installments?: number;
   @IsOptional() @IsDateString() firstDueDate?: string;
@@ -157,7 +158,7 @@ export class QuotesService {
       const items = await tx.quoteItem.findMany({ where: { tenantId: ctx.tenantId!, quoteId: id }, orderBy: { id: 'asc' } });
       const created = await this.sales.createInTx(tx, ctx, {
         customerId: q.customerId, warehouseId: q.warehouseId, salespersonId: q.salespersonId ?? undefined, shipping: Number(q.shipping), notes: [q.notes, `Orçamento #${q.number}`].filter(Boolean).join(' · '),
-        paymentMethod: dto.paymentMethod, installments: dto.installments, firstDueDate: dto.firstDueDate, intervalDays: dto.intervalDays, fiscalDocType: dto.fiscalDocType,
+        paymentMethod: dto.paymentMethod, paymentTermId: dto.paymentTermId, installments: dto.installments, firstDueDate: dto.firstDueDate, intervalDays: dto.intervalDays, fiscalDocType: dto.fiscalDocType,
         items: items.map((i) => ({ productId: i.productId, quantity: i.quantity, unitPrice: Number(i.unitPrice), discountPct: Number(i.discountPct) })),
       });
       let status: string = 'DRAFT'; let reasons: string[] = [];

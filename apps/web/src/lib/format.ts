@@ -50,3 +50,15 @@ export const formatCnae = (v: string | null | undefined) => digits(v).slice(0, 7
 /** Chave de acesso da NF-e em blocos de 4 dígitos. */
 export const formatAccessKey = (v: string | null | undefined) => digits(v).replace(/(\d{4})(?=\d)/g, '$1 ');
 export const formatNcm = (v: string | null | undefined) => digits(v).slice(0, 8).replace(/^(\d{4})(\d)/, '$1.$2').replace(/^(\d{4}\.\d{2})(\d)/, '$1.$2');
+
+export interface Address { zipCode?: string | null; street?: string | null; number?: string | null; district?: string | null; city?: string | null; state?: string | null }
+/** Endereço completo em uma linha; vazio quando nada foi cadastrado. */
+export function fullAddress(a: Address | null | undefined): string {
+  if (!a) return '';
+  return [
+    a.street ? `${a.street}, ${a.number || 's/n'}` : a.number,
+    a.district,
+    a.city ? `${a.city}${a.state ? `/${a.state}` : ''}` : a.state,
+    a.zipCode ? `CEP ${formatCep(a.zipCode)}` : '',
+  ].filter(Boolean).join(' · ');
+}

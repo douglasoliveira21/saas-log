@@ -5,13 +5,15 @@ import { useCallback, useEffect, useState } from 'react';
 import { Alert, Dialog, EmptyState, PageHeader, Pager, Skeleton, useUi } from '@/components/ui';
 import { api } from '@/lib/api';
 import { brl, dateBr } from '@/lib/format';
-import { PAYMENT_LABEL } from '@/lib/order-flow';
+import { DUE_SOURCE, PAYMENT_LABEL } from '@/lib/order-flow';
+import type { PaymentTerm } from '@/components/payment-terms';
+import { useDueRule } from '@/components/due-rules';
 import { useSession } from '@/lib/session';
 import { printQuote } from './print';
 
 interface QuoteRow { id: string; number: number; displayStatus: string; validUntil: string; total: string; createdAt: string; customer: { name: string } }
 interface QuoteDetail extends QuoteRow {
-  expired: boolean; status: string; customerId: string; warehouseId: string; paymentMethod: string | null; notes: string | null; subtotal: string; discountTotal: string; shipping: string; lostReason: string | null;
+  expired: boolean; status: string; customerId: string; salespersonId?: string | null; warehouseId: string; paymentMethod: string | null; notes: string | null; subtotal: string; discountTotal: string; shipping: string; lostReason: string | null;
   customer: { id: string; name: string; document: string | null; phone: string | null; email: string | null };
   items: { id: string; productId: string; quantity: number; unitPrice: string; discountPct: string; total: string; product: { sku: string; name: string; saleUnit: string } }[];
   order: { id: string; number: number; status: string } | null;
@@ -173,14 +175,19 @@ function QuoteForm({ id, products, customers, whs, onClose, onSaved }: { id?: st
 }
 
 function ConvertDialog({ quote, onClose, onDone }: { quote: QuoteDetail; onClose: () => void; onDone: (r: { orderId: string; orderNumber: number; orderStatus: string; reasons: string[] }) => void }) {
-  const [f, setF] = useState({ paymentMethod: quote.paymentMethod ?? '', installments: '1', firstDueDate: '', confirm: true });
+  const [f, setF] = useState({ paymentTermId: '', paymentMethod: quote.paymentMethod ?? '', installments: '1', firstDueDate: '', confirm: true });
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false);
+  const [terms, setTerms] = useState<PaymentTerm[]>([]);
+  useEffect(() => { api<{ items: PaymentTerm[] }>(`/payment-terms?customerId=${quote.customer.id}`).then(r => setTerms(r.items.filter(t => t.active))).catch(e => setError(e.message)); }, [quote.customer.id]);
+  const due = useDueRule(f.paymentMethod === 'BOLETO' ? quote.customer.id : '', quote.salespersonId ?? undefined);
+  const dueLocked = !!due?.rule?.locked && !due.canOverride;
+  useEffect(() => { if (due?.dates[0]) setF((x) => (dueLocked || !x.firstDueDate ? { ...x, firstDueDate: due.dates[0] } : x)); }, [due]);
   async function go() {
     setError('');
     if (!f.paymentMethod) { setError('Escolha a forma de pagamento.'); return; }
-    if (f.paymentMethod === 'BOLETO' && !f.firstDueDate) { setError('Boleto: informe o vencimento da primeira parcela.'); return; }
+    if (f.paymentMethod === 'BOLETO' && !f.paymentTermId && !f.firstDueDate) { setError('Boleto: informe o vencimento da primeira parcela.'); return; }
     setBusy(true);
-    try { onDone(await api(`/quotes/${quote.id}/convert`, 'POST', { paymentMethod: f.paymentMethod, confirm: f.confirm, ...(f.paymentMethod === 'BOLETO' ? { installments: Number(f.installments) || 1, firstDueDate: f.firstDueDate } : {}) })); } catch (e) { setError((e as Error).message); }
+    try { onDone(await api(`/quotes/${quote.id}/convert`, 'POST', { paymentMethod: f.paymentMethod, paymentTermId: f.paymentTermId || undefined, confirm: f.confirm, ...(f.paymentMethod === 'BOLETO' ? { installments: Number(f.installments) || 1, firstDueDate: f.firstDueDate } : {}) })); } catch (e) { setError((e as Error).message); }
     setBusy(false);
   }
   return (
@@ -189,9 +196,10 @@ function ConvertDialog({ quote, onClose, onDone }: { quote: QuoteDetail; onClose
         {error && <Alert kind="error">{error}</Alert>}
         <div className="form-grid">
           <div><label htmlFor="cv-p">Forma de pagamento *</label><select id="cv-p" value={f.paymentMethod} onChange={(e) => setF({ ...f, paymentMethod: e.target.value })}><option value="">Selecione…</option>{Object.entries(PAYMENT_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select></div>
-          {f.paymentMethod === 'BOLETO' && <>
+          {f.paymentMethod === 'BOLETO' && <div><label>Condição de pagamento</label><select value={f.paymentTermId} onChange={e => setF({ ...f, paymentTermId: e.target.value })}><option value="">Selecionar condição / vencimento manual autorizado</option>{terms.map(t => <option key={t.id} value={t.id}>{t.name} — {t.days.join('/')} dias</option>)}</select></div>}
+          {f.paymentMethod === 'BOLETO' && !f.paymentTermId && <>
             <div><label htmlFor="cv-n">Parcelas</label><select id="cv-n" value={f.installments} onChange={(e) => setF({ ...f, installments: e.target.value })}>{Array.from({ length: 12 }, (_, i) => i + 1).map((n) => <option key={n} value={n}>{n}x</option>)}</select></div>
-            <div><label htmlFor="cv-d">Vencimento da 1ª parcela *</label><input id="cv-d" type="date" min={new Date().toISOString().slice(0, 10)} value={f.firstDueDate} onChange={(e) => setF({ ...f, firstDueDate: e.target.value })} /></div>
+            <div><label htmlFor="cv-d">Vencimento da 1ª parcela *</label><input id="cv-d" type="date" min={new Date().toISOString().slice(0, 10)} value={f.firstDueDate} disabled={dueLocked} onChange={(e) => setF({ ...f, firstDueDate: e.target.value })} />{due?.rule && <small className="muted">Dia(s) {due.rule.days.join(', ')} ({DUE_SOURCE[due.rule.source]}){dueLocked ? ': definido pelo administrador.' : '.'}</small>}</div>
           </>}
         </div>
         <label style={{ display: 'flex', gap: 8, alignItems: 'center', marginTop: 12 }}><input type="checkbox" checked={f.confirm} onChange={(e) => setF({ ...f, confirm: e.target.checked })} style={{ width: 'auto' }} />Confirmar o pedido agora (reserva o estoque)</label>

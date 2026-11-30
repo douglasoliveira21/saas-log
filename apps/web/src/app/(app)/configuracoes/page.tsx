@@ -3,10 +3,14 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { api } from '@/lib/api';
 import { PageHeader, Alert, Skeleton } from '@/components/ui';
+import { PaymentTermsSection } from '@/components/payment-terms';
+import { DueRulesSection } from '@/components/due-rules';
+import { useSession } from '@/lib/session';
 
 interface Settings { 'commission.event': string; 'sales.maxDiscountPct': number; 'purchases.approvalLimit': number; 'sales.cutoffTime': string; 'sales.cutoffBusinessDaysOnly': boolean; 'customers.inactiveAfterDays': number; 'fiscal.nfceMaxValue': number; 'warehouse.requireCheck': boolean; 'lots.marketplaceMinShelfLifeDays': number }
 
 export default function ConfiguracoesPage() {
+  const { can } = useSession();
   const [s, setS] = useState<Settings | null>(null);
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
@@ -63,6 +67,7 @@ export default function ConfiguracoesPage() {
           <button className="btn primary">Salvar</button>
         </form>
       )}
+      {can('company.manage') && <><PaymentTermsSection /><DueRulesSection /></>}
     </>
   );
 }

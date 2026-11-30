@@ -23,7 +23,7 @@ export interface Preview {
 
 const OPTIONS: { value: FiscalChoice; title: string; text: string; icon: ReactNode }[] = [
   { value: 'NFE', title: 'Nota fiscal (NF-e)', text: 'Modelo 55, em formato A4 (DANFE). Para vendas a empresas e quando o cliente precisa da nota com todos os dados.', icon: <FileText aria-hidden /> },
-  { value: 'NFCE', title: 'Cupom fiscal (NFC-e)', text: 'Modelo 65, cupom de 80 mm. Para venda a consumidor final, no balcão, com CPF opcional.', icon: <Receipt aria-hidden /> },
+  { value: 'NFCE', title: 'Cupom fiscal (NFC-e)', text: 'Modelo 65, impressão em folha A4. Para venda a consumidor final, no balcão, com CPF opcional.', icon: <Receipt aria-hidden /> },
   { value: 'NONE', title: 'Decidir depois', text: 'Salva o pedido sem escolher o documento. Dá para definir antes de faturar.', icon: <FileText aria-hidden style={{ opacity: 0.45 }} /> },
 ];
 
@@ -119,7 +119,7 @@ export function Danfe({ p }: { p: Preview }) {
   );
 }
 
-/** Cupom da NFC-e (80 mm). Espelho para conferência. */
+/** Cupom da NFC-e (A4). Espelho para conferência. */
 export function Cupom({ p }: { p: Preview }) {
   const e = p.emitter; const r = p.recipient;
   const cpf = r.document && r.document.replace(/\D/g, '').length === 11 ? r.document : null;
@@ -194,7 +194,7 @@ export function FiscalPreviewDialog({ orderId, docType, onClose }: { orderId: st
           <>
             <div className="tabs fiscal-noprint" role="tablist" aria-label="Modelo do documento" style={{ marginBottom: 12 }}>
               <button role="tab" aria-selected={view === 'NFE'} className={`tab ${view === 'NFE' ? 'active' : ''}`} onClick={() => setView('NFE')}>NF-e (DANFE A4){p.docType === 'NFE' && ' · escolhida'}</button>
-              <button role="tab" aria-selected={view === 'NFCE'} className={`tab ${view === 'NFCE' ? 'active' : ''}`} onClick={() => setView('NFCE')}>NFC-e (cupom 80 mm){p.docType === 'NFCE' && ' · escolhida'}</button>
+              <button role="tab" aria-selected={view === 'NFCE'} className={`tab ${view === 'NFCE' ? 'active' : ''}`} onClick={() => setView('NFCE')}>NFC-e (cupom A4){p.docType === 'NFCE' && ' · escolhida'}</button>
             </div>
             {(blockers.length > 0 || others.length > 0) && (
               <div className="fiscal-issues fiscal-noprint">

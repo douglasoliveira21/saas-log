@@ -131,8 +131,8 @@ ${dups ? `<h3>Fatura / duplicatas</h3><div class="box">${dups}</div>` : ''}
 </section></div></body></html>`;
 }
 
-/** DANFE NFC-e (modelo 65), formato bobina 80 mm, com QR Code a partir do XML autorizado. */
-export async function renderDanfce(xml: string, logo?: string): Promise<string> {
+/** DANFE NFC-e (modelo 65), A4 por padrão (bobina 80 mm opcional), com QR Code a partir do XML autorizado. */
+export async function renderDanfce(xml: string, logo?: string, paper: 'A4' | '80mm' = 'A4'): Promise<string> {
   const p = parseNfe(xml); const inf = p.root;
   const ide = o(inf.ide), emit = o(inf.emit), dest = o(inf.dest), tot = o(o(inf.total).ICMSTot), pag = o(inf.pag), info = o(inf.infAdic), supl = o(inf.infNFeSupl);
   const enderEmit = o(emit.enderEmit);
@@ -143,8 +143,9 @@ export async function renderDanfce(xml: string, logo?: string): Promise<string> 
   const qrImg = qr ? await qrSvg(qr) : '';
   const homolog = p.env === '2' ? '<div class="mark">EMITIDA EM AMBIENTE DE HOMOLOGAÇÃO — SEM VALOR FISCAL</div>' : '';
   const css80 = `*{box-sizing:border-box}body{margin:0;font:11px 'Courier New',monospace}.cp{width:80mm;margin:0 auto;padding:3mm}.c{text-align:center}.r{display:flex;justify-content:space-between}table{width:100%;border-collapse:collapse;font-size:10px}td{padding:1px 0;vertical-align:top}.n{text-align:right}hr{border:0;border-top:1px dashed #000;margin:4px 0}.mark{border:2px solid #000;text-align:center;font-weight:700;padding:2px;margin:3px 0}.qr svg{width:38mm;height:38mm}@media print{@page{size:80mm auto;margin:0}}`;
+  const paperCss = paper === 'A4' ? '@page{size:A4;margin:14mm}body{font:12px Arial,sans-serif}.cp{width:100%;max-width:182mm;padding:0}table{font-size:11px}td{padding:5px 3px}.qr svg{width:38mm;height:38mm}@media print{@page{size:A4;margin:14mm}}' : '';
   const authorized = p.protocol && ['100', '150'].includes(p.cStat ?? '');
-  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>DANFE NFC-e ${esc(ide.nNF)}</title><style>${css80}</style></head><body><div class="cp">
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><title>DANFE NFC-e ${esc(ide.nNF)}</title><style>${css80}${paperCss}</style></head><body><div class="cp">
 <div class="c">${logo ? `<img src="${esc(logo)}" alt="Logotipo da empresa" style="display:block;margin:0 auto 3px;width:32mm;height:16mm;object-fit:contain">` : ''}<b>${esc(emit.xNome)}</b><br>CNPJ ${cnpjCpf(emit.CNPJ)} ${s(emit.IE) ? `IE ${esc(emit.IE)}` : ''}<br>${esc([s(enderEmit.xLgr), s(enderEmit.nro), s(enderEmit.xBairro), s(enderEmit.xMun) + '/' + s(enderEmit.UF)].filter(Boolean).join(', '))}</div><hr>
 <div class="c"><b>DANFE NFC-e - Documento Auxiliar da Nota Fiscal de Consumidor Eletrônica</b></div>${homolog}${authorized ? '' : '<div class="mark">SEM PROTOCOLO DE AUTORIZAÇÃO</div>'}<hr>
 <table><thead><tr><td>#</td><td>Descrição</td><td class="n">Qtd</td><td class="n">Unit.</td><td class="n">Total</td></tr></thead><tbody>${rows}</tbody></table><hr>

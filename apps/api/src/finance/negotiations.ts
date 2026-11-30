@@ -19,6 +19,8 @@ class CreateDto {
   @IsOptional() @IsNumber(money) @Min(0) @Max(1e9) interest?: number;
   @IsOptional() @IsNumber(money) @Min(0) @Max(1e9) fine?: number;
   @IsOptional() @IsNumber(money) @Min(0) @Max(1e9) discount?: number;
+  @IsOptional() @IsNumber(money) @Min(0) @Max(1e9) downPayment?: number;
+  @IsOptional() @IsDateString() downPaymentDueDate?: string;
   @IsInt() @Min(1) @Max(36) installments: number;
   @IsDateString() firstDueDate: string;
   @IsOptional() @IsInt() @Min(1) @Max(365) intervalDays?: number;
@@ -98,19 +100,25 @@ export class NegotiationsService {
       if (total <= 0) throw new BadRequestException('O valor negociado deve ser maior que zero.');
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dto.firstDueDate) || Number.isNaN(Date.parse(dto.firstDueDate))) throw new BadRequestException('Informe o vencimento da primeira parcela (AAAA-MM-DD).');
       if (dto.firstDueDate < localToday()) throw new BadRequestException('O vencimento da primeira parcela não pode ser anterior a hoje.');
+      const down = toCents(dto.downPayment ?? 0);
+      if (down >= total) throw new BadRequestException('A entrada deve ser menor que o total negociado.');
+      const downDate = dto.downPaymentDueDate?.slice(0, 10) ?? localToday();
+      if (down > 0 && (downDate < localToday() || downDate > dto.firstDueDate)) throw new BadRequestException('A entrada deve vencer entre hoje e a primeira parcela.');
+      // Um boleto já registrado não pode ser cancelado apenas no ERP.
+      if (await tx.titleBoletoFile.count({ where: { tenantId: ctx.tenantId!, titleId: { in: ids } } })) throw new BadRequestException('Há boletos bancários anexados: cancele as cobranças no banco e remova os arquivos antes de renegociar.');
       const interval = dto.intervalDays ?? 30;
       const number = await this.settings.nextNumber(tx, ctx, 'negotiation');
       const first = new Date(`${dto.firstDueDate}T00:00:00Z`);
       const neg = await tx.negotiation.create({
         data: {
           tenantId: ctx.tenantId!, number, customerId: customer.id, originalAmount: fromCents(original), interest: fromCents(interest), fine: fromCents(fine), discount: fromCents(discount), totalAmount: fromCents(total),
-          installments: dto.installments, firstDueDate: first, intervalDays: interval, notes: dto.notes?.trim() || undefined, createdById: ctx.userId,
+          installments: dto.installments, downPayment: fromCents(down), firstDueDate: first, intervalDays: interval, notes: dto.notes?.trim() || undefined, createdById: ctx.userId,
         },
       });
       await tx.negotiationTitle.createMany({ data: titles.map((t) => ({ tenantId: ctx.tenantId!, negotiationId: neg.id, titleId: t.id, amount: t.amount, dueDate: t.dueDate })) });
       // os originais saem do atraso sem baixa de dinheiro
       await tx.financialTitle.updateMany({ where: { tenantId: ctx.tenantId!, id: { in: ids } }, data: { status: 'CANCELLED', cancelledAt: new Date(), cancelReason: `Renegociado na negociação ${number}` } });
-      const plan = boletoPlan(total, dto.installments, first, interval);
+      const plan = [...(down > 0 ? [{ cents: down, due: new Date(`${downDate}T00:00:00Z`) }] : []), ...boletoPlan(total - down, dto.installments, first, interval)];
       for (const [i, p] of plan.entries()) {
         await tx.financialTitle.create({
           data: {

@@ -594,7 +594,7 @@ export class FiscalOutgoingService implements OnModuleInit {
       const pc = await this.pctx.resolve(tx, ctx.tenantId!, doc.establishmentId!, doc.model as FiscalModel, (doc.environment as FiscalEnvironment) ?? 'HOMOLOGACAO');
       return { doc, xml, pc };
     });
-    // DANFE gerado aqui a partir do XML autorizado (NF-e retrato A4 / NFC-e bobina 80 mm); sem XML guardado, usa o do provedor.
+    // DANFE gerado aqui a partir do XML autorizado (NF-e retrato A4 / NFC-e A4); sem XML guardado, usa o do provedor.
     const st = (d.doc.providerState ?? {}) as { xmlPath?: string | null; danfePath?: string | null };
     // provedor que entrega o próprio DANFE (leiaute oficial dele) continua valendo; sem isso (emissão direta), geramos aqui
     if (kind === 'danfe' && d.xml && !(st.danfePath && this.provider.download)) {

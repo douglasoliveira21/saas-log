@@ -1,3 +1,4 @@
+import { ArrayMinSize } from 'class-validator';
 import { Type } from 'class-transformer';
 import {
   ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsNumber, IsOptional, IsString, IsUUID, Length, Matches, Max, MaxLength, Min, Validate, ValidateIf, ValidateNested,
@@ -122,4 +123,12 @@ export class LinkSupplierDto {
   @IsOptional() @IsString() @MaxLength(60) supplierSku?: string;
   @IsOptional() @IsNumber(money) @Min(0) lastPrice?: number;
   @IsOptional() @IsBoolean() isMain?: boolean;
+}
+
+export class BulkProductsDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @IsUUID('all', { each: true }) ids: string[];
+  @IsOptional() @IsUUID() categoryId?: string;
+  @IsOptional() @IsBoolean() active?: boolean;
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false }) @Min(0) @Max(1000000000) suggestedPrice?: number;
+  @IsOptional() @IsNumber({ maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false }) @Min(0) @Max(1000000000) wholesalePrice?: number;
 }

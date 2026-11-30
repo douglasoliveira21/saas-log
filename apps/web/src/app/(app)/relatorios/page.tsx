@@ -55,7 +55,7 @@ export default function RelatoriosPage() {
 
   return (
     <>
-      <PageHeader title="Relatórios" description={<>Você vê apenas relatórios dos módulos aos quais tem acesso. Exportações ficam registradas na auditoria; planilhas neutralizam fórmulas em textos.</>} />
+      <PageHeader actions={<button className="btn" onClick={() => { const now = new Date(); const today = new Date(now.getTime() - now.getTimezoneOffset() * 60000).toISOString().slice(0, 10); setKey('sales'); setFilters({ from: today, to: today }); }}>Vendas de hoje</button>} title="Relatórios" description={<>Você vê apenas relatórios dos módulos aos quais tem acesso. Exportações ficam registradas na auditoria; planilhas neutralizam fórmulas em textos.</>} />
       {error && <Alert kind="error">{error}</Alert>}
       {ok && <Alert kind="ok">{ok}</Alert>}
       <div className="card" style={{ marginBottom: 16 }}>

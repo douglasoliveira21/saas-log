@@ -61,7 +61,7 @@ describe('Fase 7 — financeiro, conciliações, fluxo de caixa, DRE, relatório
   const getTitle = async (t: T, id: string) => (await t.owner.get(`/api/finance/titles/${id}`).expect(200)).body;
   const accountBalance = async (t: T, id = t.account) => Number(((await t.owner.get('/api/finance/accounts').expect(200)).body as any[]).find((a) => a.id === id).balance);
   const shippedOrder = async (t: T, items: object[], extra: object = {}) => {
-    const o = (await t.owner.post('/api/sales/orders').set(H).send({ customerId: t.customer, warehouseId: t.wh, salespersonId: t.salespersonId, items, ...extra }).expect(201)).body;
+    const o = (await t.owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId: t.customer, warehouseId: t.wh, salespersonId: t.salespersonId, items, ...extra }).expect(201)).body;
     await t.owner.post(`/api/sales/orders/${o.id}/submit`).set(H).expect(200);
     for (const to of ['PICKING', 'PACKED', 'SHIPPED']) await t.users.stock_operator.post(`/api/sales/orders/${o.id}/advance`).set(H).send({ to }).expect(200);
     return o as { id: string; number: number };
@@ -429,7 +429,7 @@ describe('Fase 7 — financeiro, conciliações, fluxo de caixa, DRE, relatório
 
     it('fila, embalagem, envio manual com rastreio validado e eventos que respeitam o estado final', async () => {
       const p = await product(A, {}, 20);
-      const o = (await A.owner.post('/api/sales/orders').set(H).send({ customerId: A.customer, warehouseId: A.wh, items: [{ productId: p, quantity: 1, unitPrice: 100 }] }).expect(201)).body;
+      const o = (await A.owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId: A.customer, warehouseId: A.wh, items: [{ productId: p, quantity: 1, unitPrice: 100 }] }).expect(201)).body;
       await A.users.shipper.post('/api/logistics/shipments').set(H).send({ salesOrderId: o.id, carrier: 'CORREIOS' }).expect(409); // rascunho
       await A.owner.post(`/api/sales/orders/${o.id}/submit`).set(H).expect(200);
       expect((await A.users.shipper.get('/api/logistics/queue').expect(200)).body.map((q: any) => q.id)).toContain(o.id);
@@ -458,7 +458,7 @@ describe('Fase 7 — financeiro, conciliações, fluxo de caixa, DRE, relatório
       const p = await product(A, {}, 5);
       const code = `BB${String(Math.floor(Math.random() * 1e9)).padStart(9, '0')}BR`;
       const mk = async () => {
-        const o = (await A.owner.post('/api/sales/orders').set(H).send({ customerId: A.customer, warehouseId: A.wh, items: [{ productId: p, quantity: 1, unitPrice: 100 }] }).expect(201)).body;
+        const o = (await A.owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId: A.customer, warehouseId: A.wh, items: [{ productId: p, quantity: 1, unitPrice: 100 }] }).expect(201)).body;
         await A.owner.post(`/api/sales/orders/${o.id}/submit`).set(H).expect(200);
         return o.id as string;
       };

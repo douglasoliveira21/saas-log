@@ -52,14 +52,14 @@ export class ReportsService {
     return {
       sales: {
         title: 'Vendas por pedido', permission: 'sales.view_all', filters: ['from', 'to', 'status'],
-        columns: [{ key: 'number', label: 'Pedido' }, { key: 'date', label: 'Data' }, { key: 'status', label: 'Status' }, { key: 'channel', label: 'Canal' }, { key: 'customer', label: 'Cliente' }, { key: 'salesperson', label: 'Vendedor' }, { key: 'subtotal', label: 'Subtotal' }, { key: 'discount', label: 'Desconto' }, { key: 'shipping', label: 'Frete' }, { key: 'total', label: 'Total' }],
+        columns: [{ key: 'number', label: 'Pedido' }, { key: 'date', label: 'Data' }, { key: 'status', label: 'Status' }, { key: 'channel', label: 'Canal' }, { key: 'customer', label: 'Cliente' }, { key: 'salesperson', label: 'Vendedor' }, { key: 'address', label: 'Endereço de entrega' }, { key: 'payment', label: 'Condição de pagamento' }, { key: 'notes', label: 'Observação do pedido' }, { key: 'subtotal', label: 'Subtotal' }, { key: 'discount', label: 'Desconto' }, { key: 'shipping', label: 'Frete' }, { key: 'total', label: 'Total' }],
         fetch: async (tx, ctx, f, limit) => {
-          const { from, to } = period(f);
+          const { from, to } = period({ ...f, from: f.from && /^\d{4}-\d{2}-\d{2}$/.test(f.from) ? `${f.from}T00:00:00-03:00` : f.from, to: f.to && /^\d{4}-\d{2}-\d{2}$/.test(f.to) ? `${f.to}T00:00:00-03:00` : f.to });
           const rows = await tx.salesOrder.findMany({
             where: { tenantId: ctx.tenantId!, createdAt: { gte: from, lt: to }, ...(f.status ? { status: f.status as never } : {}) },
-            orderBy: { createdAt: 'desc' }, take: limit, include: { customer: { select: { name: true } }, salesperson: { select: { name: true } } },
+            orderBy: { createdAt: 'desc' }, take: limit, include: { customer: true, salesperson: { select: { name: true } } },
           });
-          return rows.map((o) => ({ number: o.number, date: ymd(o.createdAt), status: o.status, channel: o.channel, customer: o.customer.name, salesperson: o.salesperson?.name ?? '', subtotal: Number(o.subtotal), discount: Number(o.discountTotal), shipping: Number(o.shipping), total: Number(o.total) }));
+          return rows.map((o) => ({ number: o.number, date: new Date(o.createdAt.getTime() - 3 * 3600000).toISOString().slice(0, 10), status: o.status, channel: o.channel, customer: o.customer.name, salesperson: o.salesperson?.name ?? '', address: [o.customer.street, o.customer.number, o.customer.district, o.customer.city, o.customer.state, o.customer.zipCode].filter(Boolean).join(', '), payment: o.paymentTermName ?? `${({ CASH: 'Dinheiro', PIX: 'Pix', DEBIT: 'Cartão de débito', CREDIT: 'Cartão de crédito', BOLETO: 'Boleto', CHECK: 'Cheque', OTHER: 'Outra forma' } as Record<string, string>)[o.paymentMethod ?? ''] ?? o.paymentMethod ?? 'Não informado'}${o.paymentMethod === 'BOLETO' ? ` em ${o.installmentCount}x` : ''}`, notes: o.notes ?? '', subtotal: Number(o.subtotal), discount: Number(o.discountTotal), shipping: Number(o.shipping), total: Number(o.total) }));
         },
       },
       stock: {

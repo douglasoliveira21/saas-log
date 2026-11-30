@@ -1,3 +1,6 @@
+import { OrderDocumentsController } from './sales/order-documents';
+import { CustomerCreditsController, CustomerCreditsService } from './finance/customer-credits';
+import { PaymentTermsController, PaymentTermsService } from './sales/payment-terms';
 import { Controller, Get, INestApplication, Module, ValidationPipe } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD } from '@nestjs/core';
 import { JwtModule } from '@nestjs/jwt';
@@ -74,6 +77,7 @@ import { NegotiationsController, NegotiationsService } from './finance/negotiati
 import { ManagementController, ManagementService } from './management/management';
 import { CreditController, CreditService, ShelfLifeService } from './finance/credit';
 import { QuotesController, QuotesService } from './sales/quotes';
+import { DueRulesController, DueRulesService } from './sales/due-rules';
 import { WarehouseController, WarehouseService } from './stock/warehouse';
 import { SmartPurchasingController, SmartPurchasingService } from './purchasing/smart';
 import { FleetController, FleetService } from './delivery/fleet';
@@ -105,7 +109,7 @@ class HealthController {
       skipIf: () => process.env.NODE_ENV === 'test',
     }),
   ],
-  controllers: [HealthController, AuthController, StructureController, UsersController, AuditController, CatalogController, StockController, CustomersController, SalesController, SmartPurchasingController, PurchasingController, SettingsController, IntegrationsController, WebhooksController, FiscalController, MdfeController, InvitesController, NotificationsController, PortfolioController, FederalTaxController, DispatchController, GoalBonusController, FinanceController, BankIntegrationController, ReportsController, DeliveryController, DriverTrackingController, DelinquencyController, NegotiationsController, ManagementController, CreditController, QuotesController, WarehouseController, FleetController, OrdersDashboardController, LogisticsController, BillingController, PlatformController, TenantSupportController, ObservabilityController, LookupController, BrandingController, ProductImagesController, MediaController, ProductQualityController, ChannelProductsController, WorkspaceController],
+  controllers: [OrderDocumentsController, CustomerCreditsController, PaymentTermsController, HealthController, AuthController, StructureController, UsersController, AuditController, CatalogController, StockController, CustomersController, SalesController, SmartPurchasingController, PurchasingController, SettingsController, IntegrationsController, WebhooksController, FiscalController, MdfeController, InvitesController, NotificationsController, PortfolioController, FederalTaxController, DispatchController, GoalBonusController, FinanceController, BankIntegrationController, ReportsController, DeliveryController, DriverTrackingController, DelinquencyController, NegotiationsController, ManagementController, CreditController, QuotesController, DueRulesController, WarehouseController, FleetController, OrdersDashboardController, LogisticsController, BillingController, PlatformController, TenantSupportController, ObservabilityController, LookupController, BrandingController, ProductImagesController, MediaController, ProductQualityController, ChannelProductsController, WorkspaceController],
   providers: [
     AuthService,
     StructureService,
@@ -156,7 +160,7 @@ class HealthController {
     ManagementService,
     CreditService,
     ShelfLifeService,
-    QuotesService,
+    CustomerCreditsService, PaymentTermsService, DueRulesService, QuotesService,
     WarehouseService,
     SmartPurchasingService,
     FleetService,

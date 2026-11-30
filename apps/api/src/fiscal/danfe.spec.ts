@@ -49,7 +49,7 @@ describe('DANFE e DANFE NFC-e gerados do XML autorizado', () => {
   });
 
   it('o DANFE NFC-e em bobina traz itens, pagamento, chave e QR Code', async () => {
-    const html = await renderDanfce(nfe({ mod: '65' }));
+    const html = await renderDanfce(nfe({ mod: '65' }), undefined, '80mm');
     expect(html).toContain('DANFE NFC-e');
     expect(html).toContain('Parafuso');
     expect(html).toContain('Valor a pagar R$');
@@ -58,6 +58,14 @@ describe('DANFE e DANFE NFC-e gerados do XML autorizado', () => {
     expect(html).toContain('https://exemplo.fazenda.gov.br/consulta');
     expect(html).toMatch(/<svg[\s\S]*<\/svg>/); // QR
     expect(html).toContain('80mm');
+  });
+
+  it('a impressão padrão da NFC-e usa A4 e mantém chave, autorização e QR Code', async () => {
+    const html = await renderDanfce(nfe({ mod: '65' }));
+    expect(html).toContain('@media print{@page{size:A4;margin:14mm}}');
+    expect(html).toContain(formatKey(KEY));
+    expect(html).toContain('131260000012345');
+    expect(html).toMatch(/<svg[\s\S]*<\/svg>/);
   });
 
   it('código de barras da chave: Code 128 com a largura esperada para 44 dígitos', () => {

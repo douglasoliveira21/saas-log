@@ -22,6 +22,8 @@ export default function ProdutosPage() {
   const ui = useUi();
   const manage = can('products.manage');
   const [items, setItems] = useState<Product[] | null>(null);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
   const [cats, setCats] = useState<Category[]>([]);
@@ -47,6 +49,21 @@ export default function ProdutosPage() {
 
   const { rows: sortedItems, sort, toggle: toggleSort } = useSort(items, { sku: (p) => p.sku, name: (p) => p.name, cat: (p) => p.category?.name, cost: (p) => (p.costPrice == null ? null : Number(p.costPrice)), price: (p) => (p.suggestedPrice == null ? null : Number(p.suggestedPrice)), min: (p) => p.minStock });
   const sortProps = { sort, toggle: toggleSort };
+
+  async function bulkEdit() {
+    const f = await ui.form({ title: `Editar ${picked.length} produto(s)`, message: 'Campos em branco mantêm o valor atual. As alterações são aplicadas a todos os produtos selecionados.', confirmLabel: 'Aplicar alterações', fields: [
+      { name: 'categoryId', label: 'Categoria', type: 'select', defaultValue: '', options: [{ value: '', label: 'Manter categoria' }, ...cats.map(c => ({ value: c.id, label: c.name }))] },
+      { name: 'suggestedPrice', label: 'Novo preço de varejo (R$)', type: 'text' },
+      { name: 'wholesalePrice', label: 'Novo preço de atacado (R$)', type: 'text' },
+      { name: 'active', label: 'Situação', type: 'select', defaultValue: '', options: [{ value: '', label: 'Manter situação' }, { value: 'true', label: 'Ativar' }, { value: 'false', label: 'Inativar' }] },
+    ] });
+    if (!f) return;
+    const price = (value: string) => value.trim() ? Number(value.replace(',', '.')) : undefined;
+    const suggestedPrice = price(f.suggestedPrice); const wholesalePrice = price(f.wholesalePrice);
+    if ([suggestedPrice, wholesalePrice].some(v => v !== undefined && (!Number.isFinite(v) || v < 0))) { setError('Informe preços válidos, maiores ou iguais a zero.'); return; }
+    setBulkBusy(true); setError('');
+    try { const r = await api<{ updated: number }>('/products/bulk', 'POST', { ids: picked, categoryId: f.categoryId || undefined, active: f.active === '' ? undefined : f.active === 'true', suggestedPrice, wholesalePrice }); setPicked([]); load(); setOk(`${r.updated} produto(s) atualizado(s).`); } catch (e) { setError((e as Error).message); } finally { setBulkBusy(false); }
+  }
 
   async function toggle(p: Product) {
     try { await api(`/products/${p.id}`, 'PATCH', { active: !p.active }); load(); } catch (err) { setError((err as Error).message); }
@@ -136,6 +153,7 @@ export default function ProdutosPage() {
         </section>
       )}
 
+      {manage && picked.length > 0 && <div className="card row" style={{ marginBottom: 12 }}><strong>{picked.length} produto(s) selecionado(s)</strong><button className="btn primary" disabled={bulkBusy} onClick={bulkEdit}>Editar selecionados</button><button className="btn" disabled={bulkBusy} onClick={() => setPicked([])}>Limpar seleção</button></div>}
       <section className="card">
         <div className="toolbar">
           <div className="search"><Search aria-hidden /><input aria-label="Buscar produtos" placeholder="Buscar por SKU, nome ou código de barras" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} /></div>
@@ -144,12 +162,13 @@ export default function ProdutosPage() {
         </div>
         <div className="table-wrap">
           <table>
-            <thead><tr><th style={{ width: 56 }}><span className="sr-only">Foto</span></th><SortTh label="SKU" k="sku" {...sortProps} /><SortTh label="Produto" k="name" {...sortProps} /><SortTh label="Categoria" k="cat" {...sortProps} /><SortTh label="Custo" k="cost" className="num" {...sortProps} /><SortTh label="Preço sugerido" k="price" className="num" {...sortProps} /><SortTh label="Mín." k="min" className="num" {...sortProps} /><th>Fotos</th><th>Fiscal</th><th><span className="sr-only">Ações</span></th></tr></thead>
+            <thead><tr>{manage && <th><input type="checkbox" aria-label="Selecionar produtos desta página" checked={!!items?.length && items.every(p => picked.includes(p.id))} onChange={e => setPicked(e.target.checked ? [...new Set([...picked, ...(items ?? []).map(p => p.id)])].slice(0, 200) : picked.filter(id => !items?.some(p => p.id === id)))} /></th>}<th style={{ width: 56 }}><span className="sr-only">Foto</span></th><SortTh label="SKU" k="sku" {...sortProps} /><SortTh label="Produto" k="name" {...sortProps} /><SortTh label="Categoria" k="cat" {...sortProps} /><SortTh label="Custo" k="cost" className="num" {...sortProps} /><SortTh label="Preço sugerido" k="price" className="num" {...sortProps} /><SortTh label="Mín." k="min" className="num" {...sortProps} /><th>Fotos</th><th>Fiscal</th><th><span className="sr-only">Ações</span></th></tr></thead>
             <tbody>
               {!items && !error && <tr><td colSpan={10}><Skeleton rows={3} /></td></tr>}
               {items?.length === 0 && <tr><td colSpan={10}><EmptyState title={search || fiscal ? 'Nenhum produto com esses filtros' : 'Nenhum produto cadastrado'}>{search || fiscal ? 'Ajuste a busca ou limpe os filtros.' : manage ? 'Cadastre manualmente ou importe uma planilha.' : 'Peça a um gestor para cadastrar os produtos.'}</EmptyState></td></tr>}
               {sortedItems?.map((p) => (
                 <tr key={p.id} style={p.active ? undefined : { opacity: 0.55 }}>
+                  {manage && <td><input type="checkbox" aria-label={`Selecionar ${p.name}`} checked={picked.includes(p.id)} disabled={bulkBusy || (!picked.includes(p.id) && picked.length >= 200)} onChange={e => setPicked(e.target.checked ? [...picked, p.id] : picked.filter(id => id !== p.id))} /></td>}
                   <td>{p.images[0] ? <Link href={`/produtos/${p.id}`} aria-label={`Abrir ${p.name}`}>{/* eslint-disable-next-line @next/next/no-img-element */}<img className="thumb" src={`/api/products/${p.id}/images/${p.images[0].id}/file?w=96`} alt="" loading="lazy" decoding="async" /></Link> : <span className="thumb empty" title="Sem foto"><ImageOff size={16} aria-hidden /></span>}</td><td className="mono">{p.sku}</td><td><Link href={`/produtos/${p.id}`} style={{ fontWeight: 600 }}>{p.title || p.name}</Link>{p.brand && <span className="muted"> · {p.brand}</span>}</td><td>{p.category?.name ?? '—'}</td>
                   <td className="num">{brl(p.costPrice)}</td><td className="num">{brl(p.suggestedPrice)}{p.wholesalePrice != null && <div className="muted" style={{ fontSize: '0.74rem' }}>atacado {brl(p.wholesalePrice)}</div>}</td><td className="num">{p.minStock}</td><td>{p._count.images > 0 ? <span className="badge">{p._count.images}</span> : <span className="badge warn">0</span>}</td>
                   <td>{p.fiscalPending ? <span className="badge warn">NCM pendente</span> : <span className="badge ok">NCM {formatNcm(p.ncm)}</span>}</td>

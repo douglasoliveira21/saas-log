@@ -23,6 +23,7 @@ class OrderItemDto {
   @IsOptional() @IsNumber(money) @Min(0) @Max(100) discountPct?: number;
 }
 class OrderDto {
+  @IsOptional() @IsUUID() paymentTermId?: string;
   @IsOptional() @IsIn(['RETAIL', 'WHOLESALE']) priceTable?: 'RETAIL' | 'WHOLESALE';
   @IsUUID() customerId: string;
   @IsUUID() warehouseId: string;
@@ -142,6 +143,9 @@ export class SalesController {
 
   @Put('sales/orders/:id') @RequirePermissions('sales.create')
   update(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: OrderDto) { return this.sales.update(ctx, id, dto); }
+
+  @Post('sales/orders/:id/duplicate') @RequirePermissions('sales.create')
+  duplicate(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string) { return this.sales.duplicate(ctx, id); }
 
   @Post('sales/orders/:id/submit') @HttpCode(200) @RequirePermissions('sales.create')
   submit(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string) { return this.sales.submit(ctx, id); }

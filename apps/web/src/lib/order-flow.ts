@@ -26,12 +26,32 @@ export const SUMMARY_GROUPS: { key: string; label: string; hint: string; statuse
 
 export const PAYMENT_LABEL: Record<string, string> = { CASH: 'Dinheiro', PIX: 'Pix', DEBIT: 'Cartão de débito', CREDIT: 'Cartão de crédito', BOLETO: 'Boleto', CHECK: 'Cheque', OTHER: 'Outra forma' };
 
+/** Regra de vencimento que vale para a venda (definida pelo administrador). */
+export interface DueRuleInfo { rule: { source: 'CUSTOMER' | 'SALESPERSON' | 'DEFAULT'; days: number[]; minDays: number; locked: boolean } | null; canOverride: boolean; dates: string[] }
+export const DUE_SOURCE = { CUSTOMER: 'regra deste cliente', SALESPERSON: 'regra do vendedor', DEFAULT: 'regra padrão da empresa' } as const;
+
+/** O dia `day` do mês (o índice do mês pode passar de 11); mês mais curto usa o último dia. */
+function dayInMonth(year: number, month: number, day: number): string {
+  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(year, month, Math.min(day, last))).toISOString().slice(0, 10);
+}
+
+/** Dia fixo das parcelas como o servidor decide; nulo = parcelas a cada N dias. */
+export function previewDueDay(info: DueRuleInfo | null, firstDue: string, intervalDays: number, saved?: { firstDueDate: string; dueDay: number | null } | null): number | null {
+  if (intervalDays !== 30 || !/^\d{4}-\d{2}-\d{2}$/.test(firstDue)) return null;
+  if (saved?.dueDay && saved.firstDueDate === firstDue) return saved.dueDay;
+  if (!info?.rule) return null;
+  const [y, m, d] = firstDue.split('-').map(Number);
+  return [...info.rule.days].sort((a, b) => a - b).find((day) => dayInMonth(y, m - 1, day) === firstDue) ?? d;
+}
+
 /** Parcelas do boleto como o servidor calcula: centavos exatos, última parcela absorve a diferença. */
-export function boletoPreview(totalCents: number, count: number, firstDue: string, intervalDays: number): { due: string; cents: number }[] {
+export function boletoPreview(totalCents: number, count: number, firstDue: string, intervalDays: number, dueDay?: number | null): { due: string; cents: number }[] {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(firstDue) || count < 1) return [];
   const base = Math.floor(totalCents / count);
+  const [y, m] = firstDue.split('-').map(Number);
   return Array.from({ length: count }, (_, i) => ({
-    due: new Date(Date.parse(`${firstDue}T12:00:00Z`) + i * intervalDays * 86_400_000).toISOString().slice(0, 10),
+    due: dueDay && i > 0 ? dayInMonth(y, m - 1 + i, dueDay) : new Date(Date.parse(`${firstDue}T12:00:00Z`) + i * intervalDays * 86_400_000).toISOString().slice(0, 10),
     cents: i === count - 1 ? totalCents - base * (count - 1) : base,
   }));
 }

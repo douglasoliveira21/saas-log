@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, ParseUUIDPipe, Patch, Post, Query } from '@nestjs/common';
 import { AuthContext, CurrentAuth, RequirePermissions } from '../common/auth';
 import {
-  CreateCategoryDto, CreateProductDto, CreateSupplierDto, ImportDto, LinkSupplierDto, ProductQuery, SupplierQuery, UpdateProductDto, UpdateSupplierDto,
+  BulkProductsDto, CreateCategoryDto, CreateProductDto, CreateSupplierDto, ImportDto, LinkSupplierDto, ProductQuery, SupplierQuery, UpdateProductDto, UpdateSupplierDto,
 } from './catalog.dto';
 import { CatalogService } from './catalog.service';
 
@@ -20,6 +20,9 @@ export class CatalogController {
 
   @Post('products/import') @HttpCode(200) @RequirePermissions('products.manage')
   importCsv(@CurrentAuth() ctx: AuthContext, @Body() dto: ImportDto) { return this.svc.importCsv(ctx, dto); }
+
+  @Post('products/bulk') @HttpCode(200) @RequirePermissions('products.manage')
+  bulk(@CurrentAuth() ctx: AuthContext, @Body() dto: BulkProductsDto) { return this.svc.bulkProducts(ctx, dto); }
 
   @Get('products/:id') @RequirePermissions('products.view')
   product(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string) { return this.svc.getProduct(ctx, id); }

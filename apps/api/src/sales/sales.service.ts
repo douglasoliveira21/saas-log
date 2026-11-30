@@ -1,6 +1,9 @@
+import { lockCreditCustomer, creditBalance, applyCustomerCredit } from '../finance/customer-credits';
+import { offsetPlan, resolvePaymentTerm } from './payment-terms';
 import { buildFiscalPreview } from './fiscal-preview';
 import { asDateColumn, computeDispatch, localToday } from './cutoff';
-import { boletoPlan, normalizePayment, PaymentInput } from './payment';
+import { boletoPlan, DueContext, normalizePayment, PaymentInput } from './payment';
+import { canOverrideDue, resolveDueRule } from './due-rules';
 import { creditCheck } from '../finance/credit';
 import { validShelfLifeQty } from '../stock/lots-core';
 import { purchaseProfiles } from '../customers/purchase-profile';
@@ -23,6 +26,7 @@ import { assertNoFiscalCancellation } from './fiscal-cancellation';
 type Tx = Prisma.TransactionClient;
 
 export interface OrderInput extends PaymentInput {
+  paymentTermId?: string;
   customerId: string;
   warehouseId: string;
   salespersonId?: string;
@@ -100,18 +104,19 @@ export class SalesService {
       const order = await tx.salesOrder.findFirst({
         where: { id, tenantId: ctx.tenantId!, AND: [await this.scope(tx, ctx)] },
         include: {
-          customer: { select: { id: true, name: true, document: true } }, salesperson: { select: { id: true, name: true } }, warehouse: { select: { code: true, name: true } },
+          customer: { select: { id: true, name: true, document: true, stateRegistration: true, phone: true, email: true, zipCode: true, street: true, number: true, district: true, city: true, state: true } }, salesperson: { select: { id: true, name: true } }, warehouse: { select: { code: true, name: true } },
           items: { include: { product: { select: { sku: true, name: true, images: { where: { position: 0 }, select: { id: true }, take: 1 } } }, returnItems: { select: { quantity: true } } }, orderBy: { id: 'asc' } },
           returns: { include: { items: true }, orderBy: { createdAt: 'desc' } },
         },
       });
       if (!order) throw new NotFoundException('Pedido não encontrado.');
-      const titles = await tx.financialTitle.findMany({ where: { tenantId: ctx.tenantId!, origin: 'SALES_ORDER', originRef: { startsWith: `${id}:` } }, orderBy: { installmentNo: 'asc' }, select: { id: true, installmentNo: true, installmentTotal: true, dueDate: true, amount: true, status: true } });
+      const titles = await tx.financialTitle.findMany({ where: { tenantId: ctx.tenantId!, origin: 'SALES_ORDER', originRef: { startsWith: `${id}:` } }, orderBy: { installmentNo: 'asc' }, select: { id: true, installmentNo: true, installmentTotal: true, dueDate: true, amount: true, status: true, cancelReason: true } });
       const fiscalDocuments = await tx.fiscalDocument.findMany({ where: { tenantId: ctx.tenantId!, salesOrderId: id, direction: 'EXIT' }, orderBy: { createdAt: 'asc' }, select: { id: true, model: true, number: true, series: true, status: true, accessKey: true, environment: true, authProtocol: true, purpose: true } });
       const uids = [order.pickingById, order.packedById].filter((x): x is string => !!x);
       const unames = uids.length ? new Map((await tx.user.findMany({ where: { id: { in: uids } }, select: { id: true, name: true } })).map((u) => [u.id, u.name])) : new Map<string, string>();
       const fulfillment = { pickingBy: order.pickingById ? unames.get(order.pickingById) ?? null : null, packedBy: order.packedById ? unames.get(order.packedById) ?? null : null };
-      return { ...order, fulfillment, installments: titles, fiscalDocuments, items: order.items.map(({ returnItems, ...i }) => ({ ...i, returnedQty: returnItems.reduce((s, r) => s + r.quantity, 0) })) };
+      const boletoIds = new Set((await tx.titleBoletoFile.findMany({ where: { tenantId: ctx.tenantId!, titleId: { in: titles.map(t => t.id) } }, select: { titleId: true } })).map(f => f.titleId));
+      return { ...order, fulfillment, installments: titles.map(t => ({ ...t, hasBoleto: boletoIds.has(t.id) })), fiscalDocuments, items: order.items.map(({ returnItems, ...i }) => ({ ...i, returnedQty: returnItems.reduce((s, r) => s + r.quantity, 0) })) };
     });
   }
 
@@ -180,7 +185,7 @@ export class SalesService {
       const order = await tx.salesOrder.create({
         data: {
           tenantId: ctx.tenantId!, number, customerId: dto.customerId, warehouseId: dto.warehouseId, salespersonId: data.salespersonId,
-          priceTable: data.priceTable, channel: dto.channel ?? 'DIRECT', fiscalDocType: dto.fiscalDocType ?? 'NONE', customerType: await this.customerTypeOf(tx, ctx, dto.customerId), notes: dto.notes, createdById: ctx.userId, ...normalizePayment(dto, localToday()), ...data.totals,
+          priceTable: data.priceTable, channel: dto.channel ?? 'DIRECT', fiscalDocType: dto.fiscalDocType ?? 'NONE', customerType: await this.customerTypeOf(tx, ctx, dto.customerId), notes: dto.notes, createdById: ctx.userId, ...(await this.paymentData(tx, ctx, dto, data.salespersonId)), ...data.totals,
         },
       });
       await tx.salesOrderItem.createMany({ data: data.rows.map((r) => ({ ...r, orderId: order.id })) });
@@ -189,6 +194,33 @@ export class SalesService {
       await this.audit.record(tx, ctx, { action: 'sales.created', entity: 'sales_order', entityId: order.id, metadata: { number, total: data.totals.total } });
       return { id: order.id, number };
     }
+  }
+
+  private async paymentData(tx: Tx, ctx: AuthContext, dto: OrderInput, seller: string | null, draft?: { customerId: string; firstDueDate: Date | null; installmentIntervalDays: number; dueDay: number | null }) {
+    const term = await resolvePaymentTerm(tx, ctx, dto, localToday());
+    return term ?? { ...normalizePayment(dto, localToday(), await this.dueContext(tx, ctx, dto, seller, draft)), paymentTermId: null, paymentTermName: null, paymentOffsets: [] };
+  }
+
+  /** Cópia sempre em rascunho, sem reservas, títulos, notas ou comprovantes do original. */
+  duplicate(ctx: AuthContext, id: string) {
+    return this.prisma.withContext(ctx, async tx => {
+      const o = await this.lock(tx, ctx, id);
+      const copy = await this.createInTx(tx, ctx, { customerId: o.customerId, warehouseId: o.warehouseId, salespersonId: o.salespersonId ?? undefined, priceTable: o.priceTable as 'RETAIL' | 'WHOLESALE', channel: o.channel === 'MARKETPLACE' ? 'DIRECT' : o.channel, fiscalDocType: o.fiscalDocType, shipping: Number(o.shipping), notes: o.notes ?? undefined,
+        // A condição é escolhida de novo: a anterior pode estar vencida ou sem autorização.
+        items: o.items.map(i => ({ productId: i.productId, quantity: i.quantity, unitPrice: Number(i.unitPrice), discountPct: Number(i.discountPct) })) });
+      await this.audit.record(tx, ctx, { action: 'sales.duplicated', entity: 'sales_order', entityId: copy.id, metadata: { sourceId: id } });
+      return copy;
+    });
+  }
+
+  /** Regra de vencimento do boleto que vale para a venda (marketplace não segue regra). */
+  private async dueContext(tx: Tx, ctx: AuthContext, dto: OrderInput, salespersonId: string | null, draft?: { customerId: string; firstDueDate: Date | null; installmentIntervalDays: number; dueDay: number | null }): Promise<DueContext> {
+    const applies = dto.paymentMethod === 'BOLETO' && dto.channel !== 'MARKETPLACE';
+    return {
+      rule: applies ? await resolveDueRule(tx, ctx.tenantId!, dto.customerId, salespersonId) : null,
+      canOverride: canOverrideDue(ctx),
+      keep: draft?.firstDueDate && draft.customerId === dto.customerId ? { firstDueDate: draft.firstDueDate.toISOString().slice(0, 10), intervalDays: draft.installmentIntervalDays, dueDay: draft.dueDay } : null,
+    };
   }
 
   update(ctx: AuthContext, id: string, dto: OrderInput) {
@@ -200,7 +232,7 @@ export class SalesService {
       await tx.salesOrder.update({
         where: { id },
         data: {
-          customerId: dto.customerId, warehouseId: dto.warehouseId, salespersonId: data.salespersonId, priceTable: data.priceTable, channel: dto.channel ?? 'DIRECT', fiscalDocType: dto.fiscalDocType ?? 'NONE', customerType: await this.customerTypeOf(tx, ctx, dto.customerId, id), notes: dto.notes, ...normalizePayment(dto, localToday()), ...data.totals,
+          customerId: dto.customerId, warehouseId: dto.warehouseId, salespersonId: data.salespersonId, priceTable: data.priceTable, channel: dto.channel ?? 'DIRECT', fiscalDocType: dto.fiscalDocType ?? 'NONE', customerType: await this.customerTypeOf(tx, ctx, dto.customerId, id), notes: dto.notes, ...(await this.paymentData(tx, ctx, dto, data.salespersonId, order)), ...data.totals,
         },
       });
       await tx.salesOrderItem.createMany({ data: data.rows.map((r) => ({ ...r, orderId: id })) });
@@ -222,6 +254,12 @@ export class SalesService {
       if (!order.items.length) throw new BadRequestException('O pedido não possui itens.');
       await this.delinquency.assertNotBlocked(tx, ctx.tenantId!, order.customerId);
       const cfg = await this.settings.load(tx, ctx);
+      if (order.channel !== 'MARKETPLACE' && ['BOLETO', 'CHECK', 'OTHER'].includes(order.paymentMethod ?? '')) {
+        const c = await tx.customer.findFirstOrThrow({ where: { id: order.customerId, tenantId: ctx.tenantId! } });
+        if (!c.creditApproved) throw new BadRequestException('Cliente liberado somente para venda à vista. Solicite aprovação de crédito.');
+        const currentTerm = await resolvePaymentTerm(tx, ctx, { customerId: order.customerId, paymentMethod: order.paymentMethod as 'BOLETO', paymentTermId: order.paymentTermId ?? undefined }, localToday());
+        if (currentTerm && JSON.stringify(currentTerm.paymentOffsets) !== JSON.stringify(order.paymentOffsets)) throw new BadRequestException('A condição de pagamento foi alterada. Edite o rascunho e selecione a condição novamente.');
+      }
       const reasons: string[] = [];
       // preço mínimo de todos os produtos do pedido em uma única consulta (evita N+1)
       const minPrices = new Map((await tx.product.findMany({ where: { id: { in: order.items.map((i) => i.productId) } }, select: { id: true, minPrice: true } })).map((p) => [p.id, p.minPrice]));
@@ -232,6 +270,7 @@ export class SalesService {
         if (min && net < toCents(min)) reasons.push(`${i.product.sku}: preço líquido abaixo do mínimo autorizado`);
       }
       if (order.channel !== 'MARKETPLACE') {
+        await lockCreditCustomer(tx, ctx.tenantId!, order.customerId);
         const credit = await creditCheck(tx, ctx.tenantId!, order.customerId, toCents(order.total), order.paymentMethod);
         if (credit.exceeded) reasons.push(credit.message);
       }
@@ -428,6 +467,8 @@ export class SalesService {
     return this.prisma.withContext(ctx, async (tx) => {
       const order = await this.lock(tx, ctx, id);
       if (!RETURNABLE.includes(order.status)) throw new ConflictException('Só é possível devolver pedidos já expedidos.');
+      // Mesma ordem de travas da confirmação: cliente antes de estoque e títulos.
+      await lockCreditCustomer(tx, ctx.tenantId!, order.customerId);
       const restock = dto.restock ?? true;
       const lines: { orderItemId: string; itemQty: number; returnedBefore: number; returnedNow: number; productId: string; reservationId: string | null }[] = [];
       for (const it of dto.items) {
@@ -450,9 +491,30 @@ export class SalesService {
           });
         }
       }
+      // Devoluções geram crédito uma única vez. O delta cumulativo evita perder centavos em devoluções fracionadas.
+      let cents = lines.reduce((sum, l) => {
+        const item = order.items.find(i => i.id === l.orderItemId)!;
+        return sum + Math.round(toCents(item.total) * (l.returnedBefore + l.returnedNow) / l.itemQty) - Math.round(toCents(item.total) * l.returnedBefore / l.itemQty);
+      }, 0);
+      const returned = await tx.returnItem.findMany({ where: { tenantId: ctx.tenantId!, orderItem: { orderId: id } } });
+      const full = order.items.every(i => returned.filter(r => r.orderItemId === i.id).reduce((n, r) => n + r.quantity, 0) === i.quantity);
+      // Em devolução integral também devolvemos o frete cobrado.
+      if (full) cents += toCents(order.shipping);
+      if (order.channel !== 'MARKETPLACE' && cents > 0) {
+        await tx.customerCreditEntry.create({ data: { tenantId: ctx.tenantId!, customerId: order.customerId, orderId: id, returnId: ret.id, amount: fromCents(cents), reason: `Devolução do pedido ${order.number}: ${dto.reason}`, createdById: ctx.userId } });
+        if (full) {
+          const titles = await tx.financialTitle.findMany({ where: { tenantId: ctx.tenantId!, origin: 'SALES_ORDER', originRef: { startsWith: `${id}:` }, status: { in: ['OPEN', 'PARTIAL'] } }, orderBy: [{ dueDate: 'asc' }, { id: 'asc' }] });
+          for (const title of titles) {
+            const outstanding = toCents(title.amount) - toCents(title.paidPrincipal);
+            const available = await creditBalance(tx, ctx.tenantId!, order.customerId);
+            const use = Math.min(outstanding, available);
+            if (use > 0) await applyCustomerCredit(tx, ctx, title.id, use, order.customerId, `Abatimento por devolução integral do pedido ${order.number}`);
+          }
+        }
+      }
       await this.commissions.reverseForReturn(tx, ctx, id, ret.id, lines);
       await this.audit.record(tx, ctx, { action: 'sales.returned', entity: 'sales_order', entityId: id, metadata: { returnId: ret.id, restock, items: lines.length, reason: dto.reason } });
-      return { id: ret.id };
+      return { id: ret.id, creditGenerated: order.channel === 'MARKETPLACE' ? '0.00' : fromCents(cents), fullReturn: full };
     });
   }
 
@@ -503,6 +565,12 @@ export class SalesService {
   // ───────────── internos ─────────────
 
   private async confirm(tx: Tx, ctx: AuthContext, order: Awaited<ReturnType<SalesService['lock']>>) {
+    if (order.channel !== 'MARKETPLACE') {
+      await lockCreditCustomer(tx, ctx.tenantId!, order.customerId);
+      const customer = await tx.customer.findFirstOrThrow({ where: { tenantId: ctx.tenantId!, id: order.customerId } });
+      if (!customer.creditApproved && (!order.paymentMethod || ['BOLETO', 'CHECK', 'OTHER'].includes(order.paymentMethod))) throw new BadRequestException('Cliente liberado somente para venda à vista. Informe dinheiro, Pix ou cartão, ou solicite aprovação de crédito.');
+    }
+
     let minDays = 0;
     if (order.channel === 'MARKETPLACE') {
       const st = await tx.tenantSetting.findFirst({ where: { tenantId: ctx.tenantId!, key: 'lots.marketplaceMinShelfLifeDays' } });
@@ -554,7 +622,7 @@ export class SalesService {
     if (boleto && !opts.backfill && order.firstDueDate!.toISOString().slice(0, 10) < localToday()) throw new ConflictException('O vencimento do boleto já passou: edite o rascunho e informe uma nova data.');
     const today = new Date(`${(opts.backfill && order.confirmedAt ? localToday(order.confirmedAt) : localToday())}T00:00:00Z`);
     const plan = boleto
-      ? boletoPlan(toCents(order.total), order.installmentCount, order.firstDueDate!, order.installmentIntervalDays)
+      ? order.paymentOffsets.length ? offsetPlan(toCents(order.total), order.paymentOffsets, localToday(order.createdAt)) : boletoPlan(toCents(order.total), order.installmentCount, order.firstDueDate!, order.installmentIntervalDays, order.dueDay)
       : [{ due: today, cents: toCents(order.total) }];
     const how = order.paymentMethod ? PAYMENT_NAME[order.paymentMethod] ?? 'a receber' : 'forma não informada';
     for (const [i, p] of plan.entries()) {
@@ -603,11 +671,13 @@ export class SalesService {
   async priceItems(tx: Tx, ctx: AuthContext, dto: OrderInput, opts: { skipDelinquency?: boolean } = {}) { return this.prepare(tx, ctx, dto, opts); }
 
   private async prepare(tx: Tx, ctx: AuthContext, dto: OrderInput, opts: { skipDelinquency?: boolean } = {}) {
+    if (dto.channel === 'MARKETPLACE' && ctx.roleKey !== 'system') throw new BadRequestException('Pedidos de marketplace são criados somente pela integração.');
     const [customer, wh] = await Promise.all([
       tx.customer.findFirst({ where: { id: dto.customerId, tenantId: ctx.tenantId!, active: true } }),
       tx.warehouse.findFirst({ where: { id: dto.warehouseId, tenantId: ctx.tenantId!, active: true } }),
     ]);
     if (!customer) throw new BadRequestException('Cliente inválido ou inativo.');
+    if (dto.channel !== 'MARKETPLACE' && ['BOLETO', 'CHECK', 'OTHER'].includes(dto.paymentMethod ?? '') && !customer.creditApproved) throw new BadRequestException('Cliente liberado somente para venda à vista. Solicite à administração a aprovação de crédito no cadastro do cliente.');
     if (dto.channel !== 'MARKETPLACE' && !opts.skipDelinquency) await this.delinquency.assertNotBlocked(tx, ctx.tenantId!, customer.id);
     if (!wh) throw new BadRequestException('Depósito inválido ou inativo.');
     if (!dto.items.length) throw new BadRequestException('Inclua ao menos um item.');

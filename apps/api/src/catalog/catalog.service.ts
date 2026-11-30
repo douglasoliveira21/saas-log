@@ -88,6 +88,22 @@ export class CatalogService {
     });
   }
 
+  bulkProducts(ctx: AuthContext, dto: { ids: string[]; categoryId?: string; active?: boolean; suggestedPrice?: number; wholesalePrice?: number }) {
+    return this.prisma.withContext(ctx, async tx => {
+      const ids = [...new Set(dto.ids)];
+      const data = { categoryId: dto.categoryId, active: dto.active, suggestedPrice: dto.suggestedPrice, wholesalePrice: dto.wholesalePrice };
+      if (Object.values(data).every(v => v === undefined)) throw new BadRequestException('Escolha ao menos uma alteração.');
+      const products = await tx.product.findMany({ where: { tenantId: ctx.tenantId!, id: { in: ids } } });
+      if (products.length !== ids.length) throw new BadRequestException('Produto não encontrado nesta empresa. Nenhuma alteração foi aplicada.');
+      await this.assertCategory(tx, ctx, dto.categoryId);
+      for (const p of products) {
+        await tx.product.update({ where: { id: p.id }, data });
+        await this.audit.record(tx, ctx, { action: 'product.bulk_updated', entity: 'product', entityId: p.id, metadata: { before: { categoryId: p.categoryId, active: p.active, suggestedPrice: p.suggestedPrice?.toString(), wholesalePrice: p.wholesalePrice?.toString() }, after: data } });
+      }
+      return { updated: products.length };
+    });
+  }
+
   updateProduct(ctx: AuthContext, id: string, dto: UpdateProductDto) {
     return this.prisma.withContext(ctx, async (tx) => {
       const current = await tx.product.findFirst({ where: { id, tenantId: ctx.tenantId! } });
