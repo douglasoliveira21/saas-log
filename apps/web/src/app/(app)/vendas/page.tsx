@@ -14,6 +14,7 @@ import { FISCAL_LABEL, FiscalChoicePicker, FiscalPreviewDialog, type FiscalChoic
 import { printOrder } from './print';
 import { BoletoActions, DeliveryProofs, printPackage } from './documents';
 import type { PaymentTerm } from '@/components/payment-terms';
+import { LegacyHistory } from '@/components/legacy-history';
 
 interface OrderRow { paymentMethod?: string | null; id: string; number: number; status: string; channel: string; total: string; createdAt: string; customerType?: PurchaseType | null; dispatchDate?: string | null; dispatchDeferred?: boolean; customer: { name: string }; salesperson: { name: string } | null }
 interface Detail extends OrderRow {
@@ -407,6 +408,8 @@ export default function VendasPage() {
         )}
         {rows && <Pager page={page} pageSize={PAGE_SIZE} total={total} onPage={setPage} />}
       </section>
+
+      <LegacyHistory kind="sales" />
 
       {detail && (() => {
         const info = STATUS_INFO[detail.status];

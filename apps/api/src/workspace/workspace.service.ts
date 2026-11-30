@@ -1,5 +1,6 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Injectable, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Get, HttpCode, Injectable, NotFoundException, Param, Post, Query, Res } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import type { Response } from 'express';
 import { Type } from 'class-transformer';
 import { IsBoolean, IsIn, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator';
 import { randomUUID } from 'node:crypto';
@@ -45,6 +46,19 @@ class ImportDto {
   @IsOptional() @IsString() @MaxLength(180) fileName?: string;
   @IsOptional() @IsBoolean() dryRun?: boolean;
 }
+class LegacyQuery {
+  @IsOptional() @IsString() @MaxLength(100) search?: string;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(1) page?: number;
+  @IsOptional() @Type(() => Number) @IsInt() @Min(10) @Max(100) pageSize?: number;
+}
+
+const sourcePayload = (payload: Prisma.JsonValue): Record<string, unknown> => {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return {};
+  const row = payload as Record<string, unknown>;
+  const raw = row.dados_json;
+  if (typeof raw !== 'string') return row;
+  try { const parsed = JSON.parse(raw); return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}; } catch { return {}; }
+};
 
 @Injectable()
 export class WorkspaceService {
@@ -100,6 +114,35 @@ export class WorkspaceService {
 
   listRuns(ctx: AuthContext) {
     return this.prisma.withContext(ctx, (tx) => tx.migrationRun.findMany({ where: { tenantId: ctx.tenantId! }, orderBy: { createdAt: 'desc' }, take: 50 }));
+  }
+
+  listLegacy(ctx: AuthContext, kind: 'VENDA_ALKORD' | 'NFE_ALKORD', q: LegacyQuery) {
+    const page = q.page ?? 1; const pageSize = q.pageSize ?? 50; const search = q.search?.trim();
+    const where: Prisma.LegacyImportRecordWhereInput = {
+      tenantId: ctx.tenantId!, kind,
+      ...(search ? { OR: [{ externalId: { contains: search, mode: 'insensitive' } }, { description: { contains: search, mode: 'insensitive' } }] } : {}),
+    };
+    return this.prisma.withContext(ctx, async (tx) => {
+      const [rows, total] = await Promise.all([
+        tx.legacyImportRecord.findMany({ where, orderBy: [{ occurredAt: 'desc' }, { externalId: 'desc' }], skip: (page - 1) * pageSize, take: pageSize }),
+        tx.legacyImportRecord.count({ where }),
+      ]);
+      const items = rows.map((r) => {
+        const source = sourcePayload(r.payload);
+        const customer = source.CLIENTE && typeof source.CLIENTE === 'object' && !Array.isArray(source.CLIENTE) ? source.CLIENTE as Record<string, unknown> : {};
+        const nfe = source.NFE && typeof source.NFE === 'object' && !Array.isArray(source.NFE) ? source.NFE as Record<string, unknown> : {};
+        return { id: r.id, externalId: r.externalId, occurredAt: r.occurredAt, description: r.description, amount: r.amount, customer: customer.NOME ?? null, status: source.SITUACAO ?? null, number: source.NUMERO ?? null, series: source.SERIE ?? null, accessKey: nfe.CHAVE_ACESSO ?? null, itemCount: Array.isArray(source.ITENS) ? source.ITENS.length : 0 };
+      });
+      return { items, total, page, pageSize };
+    });
+  }
+
+  getLegacy(ctx: AuthContext, kind: 'VENDA_ALKORD' | 'NFE_ALKORD', id: string) {
+    return this.prisma.withContext(ctx, async (tx) => {
+      const row = await tx.legacyImportRecord.findFirst({ where: { id, tenantId: ctx.tenantId!, kind } });
+      if (!row) throw new NotFoundException('Registro histórico não encontrado.');
+      return { id: row.id, externalId: row.externalId, occurredAt: row.occurredAt, description: row.description, amount: row.amount, source: sourcePayload(row.payload) };
+    });
   }
 
   async migrate(ctx: AuthContext, dto: ImportDto) {
@@ -195,5 +238,15 @@ export class WorkspaceController {
   @Post('onboarding/complete') @HttpCode(200) @RequirePermissions('company.manage') complete(@CurrentAuth() ctx: AuthContext) { return this.svc.completeOnboarding(ctx); }
   @Get('search') @RequirePermissions('company.view') search(@CurrentAuth() ctx: AuthContext, @Query() q: SearchQuery) { return this.svc.search(ctx, q.q, q.limit); }
   @Get('migration/runs') @RequirePermissions('migration.manage') runs(@CurrentAuth() ctx: AuthContext) { return this.svc.listRuns(ctx); }
+  @Get('legacy/sales') @RequirePermissions('sales.view') legacySales(@CurrentAuth() ctx: AuthContext, @Query() q: LegacyQuery) { return this.svc.listLegacy(ctx, 'VENDA_ALKORD', q); }
+  @Get('legacy/sales/:id') @RequirePermissions('sales.view') legacySale(@CurrentAuth() ctx: AuthContext, @Param('id') id: string) { return this.svc.getLegacy(ctx, 'VENDA_ALKORD', id); }
+  @Get('legacy/fiscal-notes') @RequirePermissions('fiscal.view') legacyNotes(@CurrentAuth() ctx: AuthContext, @Query() q: LegacyQuery) { return this.svc.listLegacy(ctx, 'NFE_ALKORD', q); }
+  @Get('legacy/fiscal-notes/:id') @RequirePermissions('fiscal.view') legacyNote(@CurrentAuth() ctx: AuthContext, @Param('id') id: string) { return this.svc.getLegacy(ctx, 'NFE_ALKORD', id); }
+  @Get('legacy/fiscal-notes/:id/xml') @RequirePermissions('fiscal.view') async legacyXml(@CurrentAuth() ctx: AuthContext, @Param('id') id: string, @Res() res: Response) {
+    const row = await this.svc.getLegacy(ctx, 'NFE_ALKORD', id); const nfe = row.source.NFE;
+    const xml = nfe && typeof nfe === 'object' && !Array.isArray(nfe) ? (nfe as Record<string, unknown>).XML : null;
+    if (typeof xml !== 'string' || !xml.trim()) throw new NotFoundException('XML histórico não encontrado.');
+    res.setHeader('Content-Type', 'application/xml; charset=utf-8'); res.setHeader('Content-Disposition', `attachment; filename="nfe-alkord-${row.externalId}.xml"`); res.send(xml);
+  }
   @Post('migration/import') @HttpCode(200) @RequirePermissions('migration.manage') migrate(@CurrentAuth() ctx: AuthContext, @Body() dto: ImportDto) { return this.svc.migrate(ctx, dto); }
 }

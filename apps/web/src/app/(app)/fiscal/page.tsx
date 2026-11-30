@@ -3,6 +3,7 @@
 import { Plus } from 'lucide-react';
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { api } from '@/lib/api';
+import { LegacyHistory } from '@/components/legacy-history';
 import { brl } from '@/lib/format';
 import { useUi, PageHeader, Alert, Skeleton } from '@/components/ui';
 import { formatAccessKey, formatCnpj } from '@/lib/format';
@@ -465,6 +466,7 @@ function OutgoingTab({ act, can }: TabProps) {
           </tbody>
         </table></div>
       </section>
+      <LegacyHistory kind="fiscal-notes" />
       {sel && (
         <section className="card">
           <div className="row" style={{ justifyContent: 'space-between' }}>
