@@ -4,19 +4,22 @@ import { Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api } from '@/lib/api';
-import { PageHeader, Alert, Skeleton } from '@/components/ui';
+import { PageHeader, Alert, Dialog, Skeleton } from '@/components/ui';
 import { Avatar } from '@/components/avatar';
 import { useSession } from '@/lib/session';
+import { RoleAccess, roleSummary, type AccessRole, type PermissionDescription } from './role-access';
 
 interface Member { id: string; status: string; role: { id: string; key: string; name: string }; user: { id: string; name: string; email: string; lastLoginAt: string | null } }
 interface Invite { id: string; name: string; email: string; role: string; expiresAt: string; expired: boolean }
-interface Role { id: string; key: string; name: string; isSystem: boolean; permissions: string[] }
+type Role = AccessRole;
 
 export default function UsuariosPage() {
   const { can } = useSession();
   const manage = can('users.manage');
   const [members, setMembers] = useState<Member[] | null>(null);
   const [roles, setRoles] = useState<Role[]>([]);
+  const [permissionCatalog, setPermissionCatalog] = useState<PermissionDescription[]>([]);
+  const [accessPreview, setAccessPreview] = useState<{ userName: string; roleId: string; suspended: boolean } | null>(null);
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [adding, setAdding] = useState(false);
@@ -24,8 +27,8 @@ export default function UsuariosPage() {
   const [invites, setInvites] = useState<Invite[]>([]);
 
   const load = useCallback(() => {
-    Promise.all([api<Member[]>('/users'), api<Role[]>('/roles')])
-      .then(([m, r]) => { setMembers(m); setRoles(r); })
+    Promise.all([api<Member[]>('/users'), api<Role[]>('/roles'), api<PermissionDescription[]>('/permissions')])
+      .then(([m, r, p]) => { setMembers(m); setRoles(r); setPermissionCatalog(p); })
       .catch((e) => setError(e.message));
     api<Invite[]>('/users/invites').then(setInvites).catch(() => setInvites([]));
   }, []);
@@ -69,7 +72,7 @@ export default function UsuariosPage() {
 
   return (
     <>
-      <PageHeader title="Usuários e papéis" description={<>Permissões são verificadas no servidor a cada requisição.</>} actions={<>
+      <PageHeader title="Usuários e papéis" description={<>O papel é o perfil que define quais informações a pessoa pode consultar e quais tarefas pode realizar nesta empresa.</>} actions={<>
           <button className="btn" disabled={!members} onClick={exportUsers}>Exportar usuários</button>
           {manage && <button className="btn primary" onClick={() => { setInviting(true); setAdding(false); }}><Plus aria-hidden />Convidar por e-mail</button>}
           {manage && <button className="btn" onClick={() => { setAdding(true); setInviting(false); }}>Adicionar com senha provisória</button>}
@@ -120,6 +123,7 @@ export default function UsuariosPage() {
                         {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
                       </select>
                     ) : m.role.name}
+                    <div><button type="button" className="btn sm" style={{ marginTop: 6 }} aria-label={`Ver acessos de ${m.user.name}`} disabled={!roles.some(r => r.id === m.role.id)} onClick={() => setAccessPreview({ userName: m.user.name, roleId: m.role.id, suspended: m.status !== 'ACTIVE' })}>Ver acessos</button></div>
                   </td>
                   <td><span className={`badge ${m.status === 'ACTIVE' ? 'ok' : 'warn'}`}>{m.status === 'ACTIVE' ? 'Ativo' : 'Suspenso'}</span></td>
                   <td>{manage && <button className="btn sm" onClick={() => patch(m.id, { status: m.status === 'ACTIVE' ? 'SUSPENDED' : 'ACTIVE' })}>{m.status === 'ACTIVE' ? 'Suspender' : 'Reativar'}</button>}</td>
@@ -144,20 +148,22 @@ export default function UsuariosPage() {
         </section>
       )}
 
-      <section className="card">
-        <h2>Papéis</h2>
-        <div className="table-wrap">
-          <table>
-            <thead><tr><th>Papel</th><th>Tipo</th><th>Permissões</th></tr></thead>
-            <tbody>
-              {roles.map((r) => (
-                <tr key={r.id}><td>{r.name}</td><td>{r.isSystem ? 'Sistema' : 'Personalizado'}</td><td className="muted">{r.permissions.join(', ') || '—'}</td></tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        <p className="muted" style={{ marginBottom: 0 }}>Criação de papéis personalizados já disponível na API (<code>POST /api/roles</code>); a tela de edição chega nas próximas fases.</p>
+      <section className="card role-guide">
+        <h2>Entenda os papéis e seus acessos</h2>
+        <p className="muted">Escolha o perfil conforme o trabalho da pessoa. <strong>Consultar</strong> permite ver informações; <strong>criar ou editar</strong> permite cadastrar e alterar; <strong>aprovar</strong> permite autorizar operações que exigem liberação. Abra os detalhes para ver cada acesso atualmente liberado.</p>
+        <div className="role-guide-list">{roles.map(r => <article className="role-guide-card" key={r.id}>
+          <div className="role-guide-heading"><h3>{r.name}</h3><span className="badge">{r.isSystem ? 'Padrão do sistema' : 'Personalizado'}</span></div>
+          <p>{roleSummary(r)}</p>
+          <details><summary>Ver acessos por área ({r.permissions.length})</summary><RoleAccess role={r} catalog={permissionCatalog} /></details>
+        </article>)}</div>
       </section>
+      {accessPreview && (() => {
+        const role = roles.find(r => r.id === accessPreview.roleId);
+        return role ? <Dialog title={`Acessos de ${accessPreview.userName}`} description={`Perfil: ${role.name}`} wide onClose={() => setAccessPreview(null)}>
+          {accessPreview.suspended && <div className="alert warn">Este usuário está suspenso e não pode acessar esta empresa. Abaixo estão os acessos do perfil para quando ele for reativado.</div>}
+          <RoleAccess role={role} catalog={permissionCatalog} />
+        </Dialog> : null;
+      })()}
     </>
   );
 }

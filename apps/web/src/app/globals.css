@@ -237,6 +237,21 @@ input:user-invalid { border-color: var(--danger); }
   .policy-table table { min-width: 560px; }
 }
 
+/* Explicações dos perfis de acesso, com os detalhes reais de cada papel. */
+.role-guide > h2 { margin-top: 0; }
+.role-guide > p { line-height: 1.65; }
+.role-guide-list { display: grid; gap: 14px; }
+.role-guide-card { min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); }
+.role-guide-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; justify-content: space-between; }
+.role-guide-heading h3 { margin: 0; font-size: 1rem; }
+.role-guide-card > p { margin: 10px 0; color: var(--text-2); line-height: 1.6; }
+.role-guide-card summary { cursor: pointer; color: var(--brand); font-weight: 600; padding-block: 6px; }
+.role-guide-card summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
+.role-access-groups { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 16px 24px; padding-block: 12px; overflow-wrap: anywhere; }
+.role-access-groups h3 { margin: 0 0 6px; font-size: .9rem; }
+.role-access-groups ul { margin: 0; padding-left: 20px; font-size: .88rem; line-height: 1.6; color: var(--text-2); }
+.role-access-groups li + li { margin-top: 5px; }
+
 /* ─────────── feedback ─────────── */
 .alert { display: block; overflow-wrap: anywhere; padding: 10px 14px; border-radius: var(--radius); margin-bottom: 14px; font-size: 0.9rem; border: 1px solid transparent; }
 .alert.error { background: var(--danger-soft); color: var(--danger); border-color: color-mix(in srgb, var(--danger) 25%, transparent); }
