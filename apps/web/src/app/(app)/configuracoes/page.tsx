@@ -37,13 +37,17 @@ export default function ConfiguracoesPage() {
   }
 
   return (
-    <>
+    <div className="commercial-policies">
       <PageHeader title="Políticas comerciais" description={<>Valem para novos pedidos e ordens; documentos já confirmados não são recalculados.</>} />
       {error && <Alert kind="error">{error}</Alert>}
       {ok && <Alert kind="ok">{ok}</Alert>}
       {!s && !error && <Skeleton rows={3} />}
+      <div className="policy-sections">
       {s && (
-        <form className="card" onSubmit={save} style={{ maxWidth: 560 }}>
+        <form className="card policy-section" onSubmit={save}>
+          <div className="policy-grid">
+          <fieldset className="policy-group policy-group-wide"><legend>Comissões e aprovações</legend>
+          <div className="policy-fields policy-fields-commercial">
           <div className="field">
             <label htmlFor="event">Quando a comissão é reconhecida (aprovada)</label>
             <select id="event" name="event" defaultValue={s['commission.event']}>
@@ -53,21 +57,28 @@ export default function ConfiguracoesPage() {
           </div>
           <div className="field"><label htmlFor="disc">Desconto máximo sem aprovação (%)</label><input id="disc" name="disc" inputMode="decimal" defaultValue={s['sales.maxDiscountPct']} /></div>
           <div className="field"><label htmlFor="limit">Compras: aprovação automática até (R$)</label><input id="limit" name="limit" inputMode="decimal" defaultValue={s['purchases.approvalLimit']} /></div>
-          <h2 style={{ marginTop: 20 }}>Horário de corte das vendas</h2>
+          </div></fieldset>
+          <fieldset className="policy-group"><legend>Horário de corte das vendas</legend>
           <p className="muted" style={{ marginTop: 0 }}>Vale para vendas <strong>fora de marketplace</strong>. Pedido confirmado antes do horário sai no mesmo dia; a partir dele, no próximo dia de saída. Deixe vazio para não usar corte. Fuso de Brasília; feriados não são considerados.</p>
-          <div className="field"><label htmlFor="cutoff">Horário de corte</label><input id="cutoff" name="cutoff" type="time" defaultValue={s['sales.cutoffTime']} style={{ maxWidth: 160 }} /></div>
-          <div className="field"><label style={{ display: 'flex', gap: 8, alignItems: 'center' }}><input type="checkbox" name="weekdays" defaultChecked={s['sales.cutoffBusinessDaysOnly']} style={{ width: 'auto' }} />Considerar só dias úteis (seg–sex); fim de semana sai na segunda</label></div>
-          <h2 style={{ marginTop: 20 }}>Armazém</h2>
-          <div className="field"><label style={{ display: 'flex', gap: 8, alignItems: 'center' }}><input type="checkbox" name="reqcheck" defaultChecked={s['warehouse.requireCheck']} style={{ width: 'auto' }} />Exigir conferência por código de barras (sem divergência) antes de marcar o pedido como embalado</label></div>
-          <div className="field"><label htmlFor="mkshelf">Validade mínima dos lotes em pedidos de marketplace (dias)</label><input id="mkshelf" name="mkshelf" inputMode="numeric" defaultValue={s['lots.marketplaceMinShelfLifeDays']} style={{ maxWidth: 160 }} /><p className="muted">Marketplace não deixa escolher o lote: o sistema pula os que têm menos dias de validade que isso. 0 = qualquer lote dentro da validade.</p></div>
-          <h2 style={{ marginTop: 20 }}>Cupom fiscal (NFC-e)</h2>
-          <div className="field"><label htmlFor="nfcemax">Valor máximo de cada cupom (R$)</label><input id="nfcemax" name="nfcemax" inputMode="decimal" defaultValue={String(s['fiscal.nfceMaxValue']).replace('.', ',')} style={{ maxWidth: 160 }} /><p className="muted">Pedido em NFC-e acima desse valor é dividido automaticamente em vários cupons, cada um até o limite (ex.: R$ 400.000,00 com limite de R$ 9.999,00 vira 41 cupons). Uma unidade nunca é partida, então um cupom pode fechar um pouco abaixo do limite. Use <strong>0</strong> para não dividir. Não vale para NF-e.</p></div>
-          <h2 style={{ marginTop: 20 }}>Perfil do cliente</h2>
-          <div className="field"><label htmlFor="inactive">Cliente inativo após quantos dias sem comprar?</label><input id="inactive" name="inactive" inputMode="numeric" defaultValue={s['customers.inactiveAfterDays']} style={{ maxWidth: 160 }} /><p className="muted">Quem compra pela primeira vez é <strong>novo</strong>; quem comprou dentro desse prazo é <strong>ativo</strong>; quem volta depois de mais dias é marcado como <strong>voltou a comprar</strong>.</p></div>
-          <button className="btn primary">Salvar</button>
+          <div className="field"><label htmlFor="cutoff">Horário de corte</label><input id="cutoff" name="cutoff" type="time" defaultValue={s['sales.cutoffTime']} className="policy-control-compact" /></div>
+          <div className="field"><label className="policy-check"><input type="checkbox" name="weekdays" defaultChecked={s['sales.cutoffBusinessDaysOnly']} />Considerar só dias úteis (seg–sex); fim de semana sai na segunda</label></div>
+          </fieldset>
+          <fieldset className="policy-group"><legend>Armazém</legend>
+          <div className="field"><label className="policy-check"><input type="checkbox" name="reqcheck" defaultChecked={s['warehouse.requireCheck']} />Exigir conferência por código de barras (sem divergência) antes de marcar o pedido como embalado</label></div>
+          <div className="field"><label htmlFor="mkshelf">Validade mínima dos lotes em pedidos de marketplace (dias)</label><input id="mkshelf" name="mkshelf" inputMode="numeric" defaultValue={s['lots.marketplaceMinShelfLifeDays']} className="policy-control-compact" /><p className="muted">Marketplace não deixa escolher o lote: o sistema pula os que têm menos dias de validade que isso. 0 = qualquer lote dentro da validade.</p></div>
+          </fieldset>
+          <fieldset className="policy-group"><legend>Cupom fiscal (NFC-e)</legend>
+          <div className="field"><label htmlFor="nfcemax">Valor máximo de cada cupom (R$)</label><input id="nfcemax" name="nfcemax" inputMode="decimal" defaultValue={String(s['fiscal.nfceMaxValue']).replace('.', ',')} className="policy-control-compact" /><p className="muted">Pedido em NFC-e acima desse valor é dividido automaticamente em vários cupons, cada um até o limite (ex.: R$ 400.000,00 com limite de R$ 9.999,00 vira 41 cupons). Uma unidade nunca é partida, então um cupom pode fechar um pouco abaixo do limite. Use <strong>0</strong> para não dividir. Não vale para NF-e.</p></div>
+          </fieldset>
+          <fieldset className="policy-group"><legend>Perfil do cliente</legend>
+          <div className="field"><label htmlFor="inactive">Cliente inativo após quantos dias sem comprar?</label><input id="inactive" name="inactive" inputMode="numeric" defaultValue={s['customers.inactiveAfterDays']} className="policy-control-compact" /><p className="muted">Quem compra pela primeira vez é <strong>novo</strong>; quem comprou dentro desse prazo é <strong>ativo</strong>; quem volta depois de mais dias é marcado como <strong>voltou a comprar</strong>.</p></div>
+          </fieldset>
+          </div>
+          <div className="policy-actions"><button className="btn primary">Salvar</button></div>
         </form>
       )}
       {can('company.manage') && <><PaymentTermsSection /><DueRulesSection /></>}
-    </>
+      </div>
+    </div>
   );
 }

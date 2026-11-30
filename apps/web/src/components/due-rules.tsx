@@ -124,8 +124,8 @@ export function DueRulesSection() {
   }
 
   return (
-    <section className="card" id="vencimentos" style={{ marginTop: 16, maxWidth: 820 }}>
-      <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+    <section className="card policy-section" id="vencimentos">
+      <div className="policy-section-head">
         <h2 style={{ margin: 0 }}>Vencimento do boleto</h2>
         <button type="button" className="btn sm" onClick={() => { setOk(''); setDialog({ editing: null }); }}><Plus aria-hidden />Nova regra</button>
       </div>
@@ -135,7 +135,7 @@ export function DueRulesSection() {
       {!rules && !error && <Skeleton rows={2} />}
       {rules && rules.length === 0 && <p className="muted" style={{ marginBottom: 0 }}>Nenhuma regra cadastrada.</p>}
       {rules && rules.length > 0 && (
-        <div className="table-wrap">
+        <div className="table-wrap policy-table">
           <table>
             <thead><tr><th>Vale para</th><th>Dia(s) do mês</th><th>Antecedência</th><th>No pedido</th><th /></tr></thead>
             <tbody>{rules.map((r) => (
