@@ -115,7 +115,7 @@ function ConfigTab({ act, can }: TabProps) {
     <>
       <div className="card" style={{ marginBottom: 16 }}>
         <label htmlFor="est">Estabelecimento</label>
-        <select id="est" value={sel} onChange={(e) => setSel(e.target.value)} style={{ maxWidth: 420 }}>{ests.map((e) => <option key={e.id} value={e.id}>{e.name} — {e.company} ({STATUS_LABEL[e.configStatus]})</option>)}</select>
+        <select id="est" value={sel} onChange={(e) => setSel(e.target.value)} style={{ maxWidth: 420 }}>{ests.map((e) => <option key={e.id} value={e.id}>{e.name} — {e.company} ({STATUS_LABEL[e.configStatus]} · {e.environment === 'PRODUCAO' ? 'PRODUÇÃO' : 'homologação'})</option>)}</select>
       </div>
       {view && (
         <div className="grid cols-2">
@@ -134,7 +134,7 @@ function ConfigTab({ act, can }: TabProps) {
           </section>
           <section className="card">
             <h2>Parâmetros fiscais</h2>
-            <form onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); void act(() => api(`/fiscal/establishments/${sel}/config`, 'PUT', { environment: f.get('env'), nfeSeries: Number(f.get('series')) }), 'Configuração fiscal salva.', reload); }}>
+            <form key={`${sel}:${view.config.environment}:${view.config.nfeSeries}`} onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); void act(() => api(`/fiscal/establishments/${sel}/config`, 'PUT', { environment: f.get('env'), nfeSeries: Number(f.get('series')) }), 'Configuração fiscal salva.', reload); }}>
               <div className="form-grid">
                 <div><label htmlFor="env">Ambiente</label><select id="env" name="env" defaultValue={view.config.environment} disabled={!manage}><option value="HOMOLOGACAO">Homologação (sem valor fiscal)</option><option value="PRODUCAO">Produção</option></select></div>
                 <div><label htmlFor="series">Série da NF-e</label><input id="series" name="series" type="number" min={1} defaultValue={view.config.nfeSeries} disabled={!manage} /></div>

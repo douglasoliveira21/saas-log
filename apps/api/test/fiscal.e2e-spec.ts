@@ -646,6 +646,15 @@ describe('Fase 6 — fiscal: configuração, certificado, XML recebido, motor e 
       expect(provider.transmitted).toHaveLength(0);
     });
 
+    it('trocar o ambiente para produção leva junto as notas ainda não transmitidas (sem número)', async () => {
+      const c = await prepared('fisAmb');
+      expect((await c.t.users.fiscal.get(`/api/fiscal/outgoing/${c.docId}`).expect(200)).body.environment).toBe('HOMOLOGACAO');
+      await c.t.users.fiscal.put(`/api/fiscal/establishments/${c.t.est}/config`).set(H).send({ environment: 'PRODUCAO' }).expect(200);
+      expect((await c.t.users.fiscal.get(`/api/fiscal/outgoing/${c.docId}`).expect(200)).body.environment).toBe('PRODUCAO');
+      const est = (await c.t.users.fiscal.get('/api/fiscal/establishments').expect(200)).body.find((e: any) => e.id === c.t.est);
+      expect(est.environment).toBe('PRODUCAO');
+    });
+
     it('listagens, indicadores e isolamento da saída', async () => {
       const c = await prepared('fisS');
       await tx(c).expect(200);

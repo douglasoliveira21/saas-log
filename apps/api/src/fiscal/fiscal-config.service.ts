@@ -89,6 +89,10 @@ export class FiscalConfigService {
       const before = await this.ensureConfig(tx, ctx, establishmentId);
       const data = Object.fromEntries(Object.entries(dto).filter(([, v]) => v !== undefined));
       const row = await tx.fiscalConfiguration.update({ where: { id: before.id }, data: { ...data, status: 'APPROVED', approvedById: ctx.userId, approvedAt: new Date() } });
+      // notas de saída ainda não transmitidas (sem número) acompanham o novo ambiente — antes ficavam marcadas com o ambiente antigo
+      if (dto.environment && dto.environment !== before.environment) {
+        await tx.fiscalDocument.updateMany({ where: { tenantId: ctx.tenantId!, establishmentId, direction: 'EXIT', number: null, status: { in: ['DRAFT', 'PENDING_VALIDATION', 'READY_TO_TRANSMIT', 'REJECTED'] } }, data: { environment: dto.environment } });
+      }
       await this.audit.record(tx, ctx, { action: 'fiscal.config_changed', entity: 'fiscal_configuration', entityId: row.id, metadata: { establishmentId, before: { environment: before.environment, series: before.nfeSeries }, after: { ...data } } });
       return row;
     });
