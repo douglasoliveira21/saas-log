@@ -37,6 +37,7 @@ class MockSicoob {
     if (req.headers.authorization?.startsWith('Bearer tok-') !== true || !req.headers.client_id) return this.json(res, 401, { mensagens: [{ mensagem: 'sem token' }] });
     if (req.method === 'POST' && u.pathname === '/cobranca/boletos') {
       if (body.pagador?.nome === 'RECUSAR') return this.json(res, 400, { mensagens: [{ mensagem: 'Pagador inválido', codigo: '123' }] });
+      if (body.pagador?.nome === 'SEM PIX' && body.codigoCadastrarPIX === 1) return this.json(res, 400, { mensagens: [{ mensagem: 'Beneficiário não habilitado para utilizar o Pix.', codigo: '4321' }] });
       const nn = String(++this.seq); this.boletoStatus.set(nn, 'Em Aberto');
       return this.json(res, 200, { resultado: { ...body, nossoNumero: Number(nn), linhaDigitavel: `7569${nn}`.padEnd(47, '0'), codigoBarras: `7569${nn}`.padEnd(44, '1'), pdfBoleto: PDF.toString('base64'), qrCode: body.codigoCadastrarPIX === 1 ? `000201PIXBOLETO${nn}` : undefined } });
     }
@@ -178,6 +179,15 @@ describe('Boleto e Pix pelo Sicoob: emissão, PDF, QR, baixa automática, cancel
     expect(list[0]).toMatchObject({ status: 'FAILED' });
   });
 
+  it('conta sem Pix no boleto: emite o boleto normal (sem QR Code) e avisa', async () => {
+    const c0 = (await owner.post('/api/customers').set(H).send({ kind: 'PJ', name: 'SEM PIX', document: '04252011000110', zipCode: '30110-000', street: 'Rua', number: '1', district: 'Centro', city: 'BH', state: 'MG' }).expect(201)).body.id;
+    const c = (await owner.post(`/api/finance/titles/${await title(c0, 27)}/boleto`).set(H).expect(201)).body;
+    expect(c).toMatchObject({ status: 'ISSUED', pixCopyPaste: null });
+    expect(c.error).toMatch(/sem QR Code Pix/);
+    const tries = bank.calls.filter((x) => x.path === '/cobranca/boletos' && x.method === 'POST' && x.body.valor === 27).map((x) => x.body.codigoCadastrarPIX);
+    expect(tries).toEqual([1, 2]);
+  });
+
   it('Pix: copia e cola + QR; quando concluído, baixa o título com o valor recebido', async () => {
     const t = await title(customer, 42.1, 'Pedido Pix');
     const c = (await owner.post(`/api/finance/titles/${t}/pix`).set(H).expect(201)).body;
@@ -223,5 +233,38 @@ describe('Boleto e Pix pelo Sicoob: emissão, PDF, QR, baixa automática, cancel
     const seller = agent(); await seller.post('/api/auth/login').set(H).send({ email, password: PASSWORD }).expect(200);
     const t = await title(customer, 10);
     await seller.post(`/api/finance/titles/${t}/boleto`).set(H).expect(403);
+  });
+
+  it('no pedido de venda: o vendedor emite os boletos de todas as parcelas e abre o PDF; outro vendedor não vê', async () => {
+    const roles = Object.fromEntries((await owner.get('/api/roles').expect(200)).body.map((x: any) => [x.key, x.id]));
+    const login = async (email: string) => { await owner.post('/api/users').set(H).send({ name: email.slice(0, 8), email, password: PASSWORD, roleId: roles.salesperson }).expect(201); const a = agent(); await a.post('/api/auth/login').set(H).send({ email, password: PASSWORD }).expect(200); return a; };
+    const seller = await login(`v1-${run}@teste.local`); const other = await login(`v2-${run}@teste.local`);
+    const company = await owner.post('/api/companies').set(H).send({ legalName: 'BK LTDA', tradeName: 'BK', taxRegime: 'SIMPLES_NACIONAL' }).expect(201);
+    const est = await owner.post('/api/establishments').set(H).send({ companyId: company.body.id, kind: 'MATRIZ', name: 'Matriz', cnpj: '45723174000110', zipCode: '30110-000', city: 'Belo Horizonte', state: 'MG', street: 'Rua A', number: '1', district: 'Centro' }).expect(201);
+    const wh = (await owner.post('/api/warehouses').set(H).send({ establishmentId: est.body.id, code: 'CD01', name: 'Depósito' }).expect(201)).body.id;
+    const product = (await owner.post('/api/products').set(H).send({ sku: `BK-${run}`, name: 'Parafuso', costPrice: 10, suggestedPrice: 50 }).expect(201)).body.id;
+    await owner.post('/api/stock/movements').set(H).send({ productId: product, warehouseId: wh, type: 'PURCHASE_ENTRY', quantity: 100 }).expect(201);
+    await owner.put(`/api/customers/${customer}/credit-approval`).set(H).send({ approved: true }).expect(200);
+    const due = new Date(Date.now() + 7 * 86_400_000).toISOString().slice(0, 10);
+    const o = (await seller.post('/api/sales/orders').set(H).send({ paymentMethod: 'BOLETO', installments: 2, firstDueDate: due, customerId: customer, warehouseId: wh, items: [{ productId: product, quantity: 2, unitPrice: 50 }] }).expect(201)).body.id;
+    await seller.post(`/api/sales/orders/${o}/submit`).set(H).expect(200);
+    const before = (await seller.get(`/api/sales/orders/${o}/charges`).expect(200)).body;
+    expect(before).toMatchObject({ enabled: true, boleto: true, pix: true, charges: [] });
+    await other.get(`/api/sales/orders/${o}/charges`).expect(404);
+    const r = (await seller.post(`/api/sales/orders/${o}/sicoob/boletos`).set(H).expect(200)).body;
+    expect(r).toMatchObject({ issued: 2, total: 2, failed: [] });
+    expect((await seller.post(`/api/sales/orders/${o}/sicoob/boletos`).set(H).expect(200)).body.issued).toBe(0); // não duplica
+    const after = (await seller.get(`/api/sales/orders/${o}/charges`).expect(200)).body.charges;
+    expect(after).toHaveLength(2); expect(after.every((c: any) => c.kind === 'BOLETO' && c.status === 'ISSUED')).toBe(true);
+    const pdf = await seller.get(`/api/sales/orders/${o}/charges/${after[0].id}/pdf`).expect(200);
+    expect(pdf.headers['content-type']).toBe('application/pdf');
+    await other.get(`/api/sales/orders/${o}/charges/${after[0].id}/pdf`).expect(404);
+    // cobrança de outro pedido não abre por este pedido
+    const loose = (await owner.post(`/api/finance/titles/${await title(customer, 12)}/pix`).set(H).expect(201)).body;
+    await seller.get(`/api/sales/orders/${o}/charges/${loose.id}/qr`).expect(404);
+    // Pix de uma parcela pelo pedido
+    const titleId = after[0].titleId;
+    expect((await seller.post(`/api/sales/orders/${o}/installments/${titleId}/sicoob/pix`).set(H).expect(201)).body.kind).toBe('PIX');
+    await seller.post(`/api/sales/orders/${o}/installments/${loose.titleId}/sicoob/boleto`).set(H).expect(400);
   });
 });

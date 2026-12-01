@@ -131,9 +131,9 @@ export class BankChargesService {
     const r = await this.reserve(ctx, titleId, 'BOLETO');
     const today = localToday();
     const due = ymd(r.t.dueDate) < today ? today : ymd(r.t.dueDate);
-    let res;
+    let res; let noPix = false;
     try {
-      res = await sicoob.createBoleto(r.creds, {
+      const input = {
         numeroCliente: Number(r.row.clientNumber), numeroContaCorrente: Number(digits(r.row.accountNumber)),
         seuNumero: `${(r.t.documentRef ?? '').replace(/[^\w-]/g, '').slice(0, 12) || 'T'}-${r.t.installmentNo}`, identificacaoBoletoEmpresa: r.charge.id.replace(/-/g, '').slice(0, 25),
         valor: r.cents / 100, dataEmissao: today, dataVencimento: due, numeroParcela: r.t.installmentNo,
@@ -141,12 +141,19 @@ export class BankChargesService {
         multaPct: r.doc.length === 11 ? Math.min(Number(r.row.finePct), 2) : Number(r.row.finePct), jurosMesPct: Number(r.row.interestMonthPct), comPix: r.row.boletoWithPix,
         mensagens: [`Ref.: ${r.t.description}`.slice(0, 40), ...(Number(r.row.finePct) > 0 ? [`Após o vencimento, multa de ${r.doc.length === 11 ? Math.min(Number(r.row.finePct), 2) : Number(r.row.finePct)}%`] : []), ...(Number(r.row.interestMonthPct) > 0 ? [`e juros de ${Number(r.row.interestMonthPct)}% ao mês`] : [])],
         pagador: { numeroCpfCnpj: r.doc, nome: r.cust.name, endereco: `${r.cust.street ?? ''}${r.cust.number ? `, ${r.cust.number}` : ''}`, bairro: r.cust.district ?? '', cidade: r.cust.city ?? '', cep: digits(r.cust.zipCode), uf: (r.cust.state ?? '').toUpperCase(), email: r.cust.email ?? undefined },
-      });
+      };
+      try { res = await sicoob.createBoleto(r.creds, input); }
+      catch (e) {
+        // conta sem Pix no boleto ("Beneficiário não habilitado para utilizar o Pix"): emite o boleto normal, sem QR Code
+        if (!(input.comPix && e instanceof SicoobError && e.status === 400 && /pix/i.test(e.message) && /habilitad|permitid/i.test(e.message))) throw e;
+        res = await sicoob.createBoleto(r.creds, { ...input, comPix: false });
+        noPix = true;
+      }
     } catch (e) { return this.fail(ctx, r.charge.id, e); }
     const queued = await this.prisma.withContext(ctx, async (tx) => {
       await tx.bankCharge.update({
         where: { id: r.charge.id },
-        data: { status: 'ISSUED', ourNumber: res.nossoNumero, digitableLine: res.linhaDigitavel, barcode: res.codigoBarras, pixCopyPaste: res.qrCode || null, pdf: res.pdfBoleto ? new Uint8Array(Buffer.from(res.pdfBoleto, 'base64')) : null, dueDate: new Date(`${due}T00:00:00Z`), bankStatus: res.situacaoBoleto ?? 'Em Aberto', lastCheckedAt: new Date() },
+        data: { status: 'ISSUED', ourNumber: res.nossoNumero, digitableLine: res.linhaDigitavel, barcode: res.codigoBarras, pixCopyPaste: res.qrCode || null, pdf: res.pdfBoleto ? new Uint8Array(Buffer.from(res.pdfBoleto, 'base64')) : null, dueDate: new Date(`${due}T00:00:00Z`), bankStatus: res.situacaoBoleto ?? 'Em Aberto', lastCheckedAt: new Date(), ...(noPix ? { error: 'Emitido sem QR Code Pix: a conta no Sicoob não está habilitada para Pix no boleto (peça à cooperativa para habilitar ou desmarque a opção na configuração).' } : {}) },
       });
       await this.audit.record(tx, ctx, { action: 'finance.boleto_issued', entity: 'financial_title', entityId: titleId, metadata: { chargeId: r.charge.id, ourNumber: res.nossoNumero, amount: r.cents / 100, due } });
       return this.notifications.onBoletoIssued(tx, ctx.tenantId!, r.charge.id);

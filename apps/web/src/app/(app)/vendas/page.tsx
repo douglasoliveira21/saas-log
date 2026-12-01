@@ -13,6 +13,7 @@ import { PurchaseBadge, purchaseHint, type PurchaseInfo, type PurchaseType } fro
 import { FISCAL_LABEL, FiscalChoicePicker, FiscalPreviewDialog, type FiscalChoice } from './fiscal';
 import { printOrder } from './print';
 import { BoletoActions, DeliveryProofs, printPackage } from './documents';
+import { SicoobAllBoletos, SicoobInstallment, useOrderCharges } from './sicoob';
 import type { PaymentTerm } from '@/components/payment-terms';
 import { LegacyHistory } from '@/components/legacy-history';
 
@@ -55,6 +56,7 @@ export default function VendasPage() {
   const [group, setGroup] = useState('');
   const [q, setQ] = useState('');
   const [detail, setDetail] = useState<Detail | null>(null);
+  const sicoob = useOrderCharges(detail?.id ?? '', !!detail && detail.installments.length > 0);
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
   const [step, setStep] = useState(0);
@@ -485,7 +487,7 @@ export default function VendasPage() {
             )}
             {detail.installments.length > 0 && <p className="muted" style={{ margin: '0 0 6px', fontSize: '0.82rem' }}>Cobrança: o sistema gera as parcelas a receber (abaixo e no Financeiro). Anexe o PDF do boleto emitido pelo banco para imprimir aqui ou junto com o pedido. Anexar não registra nem cancela cobranças no banco.</p>}
             {(detail.paymentMethod === 'BOLETO' || detail.installments.length > 0) && (detail.installments.length > 0
-              ? <div className="table-wrap" style={{ marginBottom: 12 }}><table><thead><tr><th>Parcela</th><th>Vencimento</th><th className="num">Valor</th><th>Situação</th><th>Boleto</th></tr></thead><tbody>{detail.installments.map((t) => <tr key={t.id}><td>{t.installmentNo}/{t.installmentTotal}</td><td>{dateBr(t.dueDate)}</td><td className="num">{brl(t.amount)}</td><td><span className={`badge ${t.status === 'PAID' ? 'ok' : t.status === 'CANCELLED' ? 'danger' : ''}`}>{t.status === 'PAID' ? 'Paga' : t.status === 'PARTIAL' ? 'Paga em parte' : t.status === 'CANCELLED' ? t.cancelReason?.startsWith('Compensado') ? 'Compensada por crédito' : 'Cancelada' : 'Em aberto'}</span></td><td>{['OPEN', 'PARTIAL'].includes(t.status) && <BoletoActions orderId={detail.id} titleId={t.id} available={!!t.hasBoleto} editable={can('finance.manage')} onChanged={() => open(detail.id)} />}</td></tr>)}</tbody></table></div>
+              ? <><div className="row" style={{ marginBottom: 8 }}><SicoobAllBoletos orderId={detail.id} data={sicoob.data} canIssue={can('sales.create') && detail.paymentMethod === 'BOLETO' && detail.installments.some((t) => ['OPEN', 'PARTIAL'].includes(t.status))} onDone={sicoob.reload} /></div><div className="table-wrap" style={{ marginBottom: 12 }}><table><thead><tr><th>Parcela</th><th>Vencimento</th><th className="num">Valor</th><th>Situação</th><th>Boleto</th>{sicoob.data?.enabled && <th>Sicoob (boleto / Pix)</th>}</tr></thead><tbody>{detail.installments.map((t) => <tr key={t.id}><td>{t.installmentNo}/{t.installmentTotal}</td><td>{dateBr(t.dueDate)}</td><td className="num">{brl(t.amount)}</td><td><span className={`badge ${t.status === 'PAID' ? 'ok' : t.status === 'CANCELLED' ? 'danger' : ''}`}>{t.status === 'PAID' ? 'Paga' : t.status === 'PARTIAL' ? 'Paga em parte' : t.status === 'CANCELLED' ? t.cancelReason?.startsWith('Compensado') ? 'Compensada por crédito' : 'Cancelada' : 'Em aberto'}</span></td><td>{['OPEN', 'PARTIAL'].includes(t.status) && <BoletoActions orderId={detail.id} titleId={t.id} available={!!t.hasBoleto} editable={can('finance.manage')} onChanged={() => open(detail.id)} />}</td>{sicoob.data?.enabled && <td>{(['OPEN', 'PARTIAL'].includes(t.status) || sicoob.data.charges.some((c) => c.titleId === t.id && c.status === 'PAID')) && <SicoobInstallment orderId={detail.id} titleId={t.id} data={sicoob.data} canIssue={can('sales.create')} onChanged={() => { sicoob.reload(); void open(detail.id); }} />}</td>}</tr>)}</tbody></table></div></>
               : detail.firstDueDate && <p className="muted" style={{ marginTop: 0 }}>Boleto em {detail.installmentCount}x, 1º vencimento em {dateBr(detail.firstDueDate)}. As contas a receber são criadas quando o pedido for confirmado.</p>)}
             <DeliveryProofs orderId={detail.id} />
             {detail.notes && <p><strong>Observações do vendedor:</strong> {detail.notes}</p>}
