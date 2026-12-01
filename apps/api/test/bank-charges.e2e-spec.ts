@@ -211,7 +211,7 @@ describe('Boleto e Pix pelo Sicoob: emissão, PDF, QR, baixa automática, cancel
     expect(r.config.webhookRegisteredAt).toBeTruthy();
   });
 
-  it('multa: até 10% (aviso em português); para cliente pessoa física o boleto usa no máximo 2%', async () => {
+  it('multa: até 10% (aviso em português), a mesma para CNPJ e CPF', async () => {
     const r = await config({ finePct: 12 }).expect(400);
     expect(JSON.stringify(r.body.message)).toMatch(/Multa: no máximo 10%/);
     expect(JSON.stringify((await config({ interestMonthPct: 11 }).expect(400)).body.message)).toMatch(/no máximo 10% ao mês/);
@@ -221,7 +221,7 @@ describe('Boleto e Pix pelo Sicoob: emissão, PDF, QR, baixa automática, cancel
     await owner.post(`/api/finance/titles/${await title(pf, 33)}/boleto`).set(H).expect(201);
     await owner.post(`/api/finance/titles/${await title(customer, 34)}/boleto`).set(H).expect(201);
     const sent = (v: number) => bank.calls.find((x) => x.method === 'POST' && x.path === '/cobranca/boletos' && x.body.valor === v)!.body;
-    expect(sent(33)).toMatchObject({ tipoMulta: 2, valorMulta: 2 });
+    expect(sent(33)).toMatchObject({ tipoMulta: 2, valorMulta: 5 });
     expect(sent(34)).toMatchObject({ tipoMulta: 2, valorMulta: 5 });
     await config().expect(200);
   });

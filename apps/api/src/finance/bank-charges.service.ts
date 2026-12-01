@@ -137,9 +137,9 @@ export class BankChargesService {
         numeroCliente: Number(r.row.clientNumber), numeroContaCorrente: Number(digits(r.row.accountNumber)),
         seuNumero: `${(r.t.documentRef ?? '').replace(/[^\w-]/g, '').slice(0, 12) || 'T'}-${r.t.installmentNo}`, identificacaoBoletoEmpresa: r.charge.id.replace(/-/g, '').slice(0, 25),
         valor: r.cents / 100, dataEmissao: today, dataVencimento: due, numeroParcela: r.t.installmentNo,
-        // pessoa física (CPF): o Código de Defesa do Consumidor limita a multa a 2%
-        multaPct: r.doc.length === 11 ? Math.min(Number(r.row.finePct), 2) : Number(r.row.finePct), jurosMesPct: Number(r.row.interestMonthPct), comPix: r.row.boletoWithPix,
-        mensagens: [`Ref.: ${r.t.description}`.slice(0, 40), ...(Number(r.row.finePct) > 0 ? [`Após o vencimento, multa de ${r.doc.length === 11 ? Math.min(Number(r.row.finePct), 2) : Number(r.row.finePct)}%`] : []), ...(Number(r.row.interestMonthPct) > 0 ? [`e juros de ${Number(r.row.interestMonthPct)}% ao mês`] : [])],
+        // a mesma multa para CNPJ e CPF (decisão da empresa; atenção: para consumidor o CDC limita a 2%)
+        multaPct: Number(r.row.finePct), jurosMesPct: Number(r.row.interestMonthPct), comPix: r.row.boletoWithPix,
+        mensagens: [`Ref.: ${r.t.description}`.slice(0, 40), ...(Number(r.row.finePct) > 0 ? [`Após o vencimento, multa de ${Number(r.row.finePct)}%`] : []), ...(Number(r.row.interestMonthPct) > 0 ? [`e juros de ${Number(r.row.interestMonthPct)}% ao mês`] : [])],
         pagador: { numeroCpfCnpj: r.doc, nome: r.cust.name, endereco: `${r.cust.street ?? ''}${r.cust.number ? `, ${r.cust.number}` : ''}`, bairro: r.cust.district ?? '', cidade: r.cust.city ?? '', cep: digits(r.cust.zipCode), uf: (r.cust.state ?? '').toUpperCase(), email: r.cust.email ?? undefined },
       };
       try { res = await sicoob.createBoleto(r.creds, input); }

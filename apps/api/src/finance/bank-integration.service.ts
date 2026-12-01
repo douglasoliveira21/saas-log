@@ -21,7 +21,7 @@ export class BankIntegrationDto {
   @IsOptional() @IsString() @MaxLength(200) pixKey?: string;
   @IsOptional() @IsString() @MaxLength(20) clientNumber?: string;
   @IsOptional() @IsUUID() settlementAccountId?: string;
-  @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }, { message: 'Multa: informe um número (ex.: 2 ou 2,5).' }) @Min(0, { message: 'Multa não pode ser negativa.' }) @Max(10, { message: 'Multa: no máximo 10%. Para clientes pessoa física (CPF) o boleto aplica automaticamente o limite legal de 2%.' }) finePct?: number;
+  @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }, { message: 'Multa: informe um número (ex.: 2 ou 2,5).' }) @Min(0, { message: 'Multa não pode ser negativa.' }) @Max(10, { message: 'Multa: no máximo 10%.' }) finePct?: number;
   @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }, { message: 'Juros: informe um número (ex.: 1 ou 0,5).' }) @Min(0, { message: 'Juros não podem ser negativos.' }) @Max(10, { message: 'Juros de mora: no máximo 10% ao mês.' }) interestMonthPct?: number;
   @IsOptional() @IsBoolean() boletoWithPix?: boolean;
   @IsOptional() @IsBoolean() useFiscalCertificate?: boolean;
