@@ -14,6 +14,9 @@ import { FISCAL_LABEL, FiscalChoicePicker, FiscalPreviewDialog, type FiscalChoic
 import { printOrder } from './print';
 import { BoletoActions, DeliveryProofs, printPackage } from './documents';
 import { SicoobAllBoletos, SicoobInstallment, useOrderCharges } from './sicoob';
+import { EmitInvoice } from './fiscal-emit';
+
+const FISCAL_STATUS: Record<string, string> = { DRAFT: 'Em preparação', PENDING_VALIDATION: 'Com pendências', READY_TO_TRANSMIT: 'Pronta para transmitir', TRANSMITTING: 'Transmitindo', PENDING_CONSULT: 'Aguardando SEFAZ', COMMUNICATION_FAILURE: 'Falha de comunicação', REJECTED: 'Rejeitada', AUTHORIZED: 'Autorizada', CANCELLED: 'Cancelada', DENIED: 'Denegada' };
 import type { PaymentTerm } from '@/components/payment-terms';
 import { LegacyHistory } from '@/components/legacy-history';
 
@@ -474,12 +477,13 @@ export default function VendasPage() {
               <span className={`badge ${detail.fiscalDocType === 'NONE' ? '' : 'brand'}`}>Documento fiscal: {FISCAL_LABEL[detail.fiscalDocType ?? 'NONE']}</span>
               <button className="btn sm" onClick={() => setFiscalView({ id: detail.id, docType: detail.fiscalDocType ?? 'NONE' })}>{detail.fiscalDocType === 'NONE' ? 'Ver modelos (NF-e e NFC-e)' : 'Ver documento'}</button>
             </div>
+            {can('fiscal.emit') && <EmitInvoice order={detail} onDone={() => void open(detail.id)} />}
             {(detail.fiscalDocuments?.length ?? 0) > 0 && (
               <div className="card" style={{ marginBottom: 12 }} aria-label="Notas fiscais da venda">
                 <h3 style={{ margin: '0 0 6px', fontSize: '0.98rem' }}>Notas fiscais desta venda</h3>
                 {detail.fiscalDocuments!.map((n) => (
                   <div className="row" key={n.id} style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                    <span><strong>{n.model === '65' ? 'NFC-e' : 'NF-e'} {n.number ?? '—'}/{n.series ?? '—'}</strong> <span className={`badge ${n.status === 'AUTHORIZED' ? 'ok' : 'warn'}`}>{n.status === 'AUTHORIZED' ? 'Autorizada' : n.status}</span>{n.environment === 'HOMOLOGACAO' && <span className="badge" style={{ marginLeft: 4 }}>homologação</span>}</span>
+                    <span><strong>{n.model === '65' ? 'NFC-e' : 'NF-e'} {n.number ?? '—'}/{n.series ?? '—'}</strong> <span className={`badge ${n.status === 'AUTHORIZED' ? 'ok' : 'warn'}`}>{FISCAL_STATUS[n.status] ?? n.status}</span>{n.environment === 'HOMOLOGACAO' && <span className="badge" style={{ marginLeft: 4 }}>homologação</span>}</span>
                     {n.status === 'AUTHORIZED' && <span className="row"><a className="btn sm" href={`/api/sales/orders/${detail.id}/documents/${n.id}/file?kind=danfe`} target="_blank" rel="noreferrer"><FileText aria-hidden />{n.model === '65' ? 'Cupom (DANFCe)' : 'DANFE'}</a><a className="btn sm" href={`/api/sales/orders/${detail.id}/documents/${n.id}/file?kind=xml`}>XML</a></span>}
                   </div>
                 ))}
