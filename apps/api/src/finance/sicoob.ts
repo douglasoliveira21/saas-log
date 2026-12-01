@@ -1,5 +1,7 @@
 import { request as httpsRequest, Agent } from 'node:https';
 import { request as httpRequest } from 'node:http';
+import { createSecureContext } from 'node:tls';
+import { pfxToPem } from '../fiscal/sefaz/pfx';
 
 /**
  * Cliente das APIs do Sicoob (Cobrança Bancária v3 e Pix Recebimentos v2).
@@ -52,11 +54,27 @@ function agentFor(c: SicoobCreds): Agent {
   const key = `${c.clientId}:${c.pfx.length}:${c.pfx.subarray(0, 64).toString('base64')}`;
   let a = agents.get(key);
   if (!a) {
-    try { a = new Agent({ pfx: c.pfx, passphrase: c.passphrase, keepAlive: true, maxSockets: 4 }); }
-    catch (e) { throw new SicoobError(`Certificado digital inválido ou senha incorreta: ${(e as Error).message}`, 0, false); }
+    a = new Agent({ ...tlsCredentials(c), keepAlive: true, maxSockets: 4 });
     agents.set(key, a);
   }
   return a;
+}
+
+/**
+ * Certificado para o TLS mútuo. O OpenSSL 3 (Node atual) não lê PFX com criptografia antiga (RC2/3DES), formato ainda
+ * comum em certificados A1 brasileiros ("Unsupported PKCS12 PFX data"). Tenta o PFX direto; se não der, converte para PEM.
+ */
+export function tlsCredentials(c: Pick<SicoobCreds, 'pfx' | 'passphrase'>, nativeCheck: (o: { pfx: Buffer; passphrase: string }) => unknown = createSecureContext): { pfx: Buffer; passphrase: string } | { key: string; cert: string } {
+  try { nativeCheck({ pfx: c.pfx, passphrase: c.passphrase }); return { pfx: c.pfx, passphrase: c.passphrase }; } catch { /* formato antigo: converte abaixo */ }
+  try {
+    const pem = pfxToPem(c.pfx, c.passphrase);
+    const cert = [pem.certPem, ...pem.chainPem].join('\n');
+    createSecureContext({ key: pem.keyPem, cert });
+    return { key: pem.keyPem, cert };
+  } catch (e) {
+    const msg = (e as Error).message ?? '';
+    throw new SicoobError(/password|mac|decrypt|Invalid/i.test(msg) ? 'Senha do certificado digital incorreta.' : `Não foi possível ler o certificado digital (.pfx): ${msg}`, 0, false);
+  }
 }
 
 // token por (aplicativo, escopos), renovado 60 s antes de vencer
