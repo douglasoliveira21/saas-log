@@ -78,7 +78,7 @@ describe('Emissão direta na SEFAZ (MG) com servidor de teste: NF-e, NFC-e, canc
       : (await t.owner.post('/api/customers').set(H).send({ kind: 'PF', name: `Consumidor ${uid()}` }).expect(201)).body.id;
     const p = (await t.owner.post('/api/products').set(H).send({ sku: `SD-${uid()}`, name: 'Parafuso M8', costPrice: 10, suggestedPrice: 50, ncm: '73181500', taxOrigin: 0 }).expect(201)).body.id as string;
     await t.owner.post('/api/stock/movements').set(H).send({ productId: p, warehouseId: t.wh, type: 'PURCHASE_ENTRY', quantity: 500 }).expect(201);
-    const o = (await t.owner.post('/api/sales/orders').set(H).send({ customerId, warehouseId: t.wh, fiscalDocType: type, shipping: type === 'NFE' ? 10 : 0, items: [{ productId: p, quantity: 3, unitPrice: 33.33 }] }).expect(201)).body.id as string;
+    const o = (await t.owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId, warehouseId: t.wh, fiscalDocType: type, shipping: type === 'NFE' ? 10 : 0, items: [{ productId: p, quantity: 3, unitPrice: 33.33 }] }).expect(201)).body.id as string;
     await t.owner.post(`/api/sales/orders/${o}/submit`).set(H).expect(200);
     return o;
   }

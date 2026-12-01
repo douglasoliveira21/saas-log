@@ -7,6 +7,7 @@ import { AppModule, configureApp } from '../src/app.module';
 import { isValidChave, parseChave } from '../src/fiscal/chave';
 import { ConsultResult, FISCAL_PROVIDER, FiscalProvider, TransmitInput, TransmitResult } from '../src/fiscal/fiscal-provider';
 import { CryptoService } from '../src/integrations/crypto.service';
+import { ENGINE_VERSION } from '../src/fiscal/engine';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { buildNfeXml, FixtureItem } from './fixtures/nfe';
 
@@ -419,7 +420,7 @@ describe('Fase 6 — fiscal: configuração, certificado, XML recebido, motor e 
       expect(r.ready).toBe(true);
       expect(r.items[0]).toMatchObject({ cfop: '6102', taxes: { ICMS: { base: 200, ratePct: 12, amount: 24, csosn: '102' }, PIS: { amount: 3.3 } } });
       expect(r.rulesUsed[0]).toMatchObject({ versionId: v, version: 1, sourceReference: expect.stringContaining('Referência') });
-      expect(r.engineVersion).toBe('1.0.0');
+      expect(r.engineVersion).toBe(ENGINE_VERSION);
       await C.users.fiscal.put(`/api/fiscal/rules/versions/${v}`).set(H).send({ config: { taxes: { ICMS: { csosn: '102', ratePct: 99 } } } }).expect(409);
       await expect(prisma.withContext({ tenantId: C.tenantId }, (tx) => tx.taxRuleVersion.update({ where: { id: v }, data: { config: { taxes: { ICMS: { ratePct: 99 } } } } }))).rejects.toThrow(/imutável/);
       const acts = (await C.owner.get('/api/audit?limit=100').expect(200)).body.items.map((i: any) => i.action);
@@ -474,7 +475,7 @@ describe('Fase 6 — fiscal: configuração, certificado, XML recebido, motor e 
       await calc(C, { persist: true }, C.users.buyer).expect(403);
       const first = (await calc(C, { persist: true }).expect(200)).body;
       const snap = await admin.taxCalculation.findUniqueOrThrow({ where: { id: first.calculationId } });
-      expect(snap).toMatchObject({ engineVersion: '1.0.0', ruleVersionIds: [c.versionId], operation: 'SALE' });
+      expect(snap).toMatchObject({ engineVersion: ENGINE_VERSION, ruleVersionIds: [c.versionId], operation: 'SALE' });
       const again = (await calc(C).expect(200)).body;
       expect(again.items).toEqual(first.items);
       expect(again.totals).toEqual(first.totals);
@@ -502,7 +503,7 @@ describe('Fase 6 — fiscal: configuração, certificado, XML recebido, motor e 
         ...(o.customerOk === false ? {} : { zipCode: '20000-000', street: 'Rua B', number: '2', city: 'Rio de Janeiro', state: 'RJ' }),
       }).expect(201)).body.id;
       const p = await product(t, {}, 50);
-      const order = (await t.owner.post('/api/sales/orders').set(H).send({ customerId: cust, warehouseId: t.wh, items: [{ productId: p, quantity: 2, unitPrice: 50 }] }).expect(201)).body.id;
+      const order = (await t.owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId: cust, warehouseId: t.wh, items: [{ productId: p, quantity: 2, unitPrice: 50 }] }).expect(201)).body.id;
       await t.owner.post(`/api/sales/orders/${order}/submit`).set(H).expect(200);
       return { t, orderId: order };
     }
@@ -526,7 +527,7 @@ describe('Fase 6 — fiscal: configuração, certificado, XML recebido, motor e 
       expect(codes).toEqual(expect.arrayContaining(['CUSTOMER_DATA', 'CERTIFICATE', 'TAX_MISSING_DATA', 'TAX_NO_RULE', 'PROVIDER_NOT_CONFIGURED']));
       expect((await prepare(c).expect(200)).body).toMatchObject({ existing: true, id: r.id });
       expect(await admin.fiscalDocument.count({ where: { tenantId: c.t.tenantId, salesOrderId: c.orderId } })).toBe(1);
-      const draft = (await c.t.owner.post('/api/sales/orders').set(H).send({ customerId: (await c.t.owner.get('/api/customers')).body[0].id, warehouseId: c.t.wh, items: [{ productId: (await product(c.t)), quantity: 1 }] }).expect(201)).body.id;
+      const draft = (await c.t.owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId: (await c.t.owner.get('/api/customers')).body[0].id, warehouseId: c.t.wh, items: [{ productId: (await product(c.t)), quantity: 1 }] }).expect(201)).body.id;
       await c.t.users.fiscal.post('/api/fiscal/outgoing/prepare').set(H).send({ salesOrderId: draft }).expect(409);
       await prepare(c, c.t.users.ops_manager).expect(403);
       await B.users.fiscal.post('/api/fiscal/outgoing/prepare').set(H).send({ salesOrderId: c.orderId }).expect(404);
@@ -538,7 +539,7 @@ describe('Fase 6 — fiscal: configuração, certificado, XML recebido, motor e 
       expect(d.status).toBe('READY_TO_TRANSMIT');
       expect(d.items[0]).toMatchObject({ cfop: '6102', ncm: '73181500' });
       expect(d.items[0].declaredTax.taxes.ICMS).toMatchObject({ base: 100, ratePct: 12, amount: 12 });
-      expect(d.calculation).toMatchObject({ engineVersion: '1.0.0' });
+      expect(d.calculation).toMatchObject({ engineVersion: ENGINE_VERSION });
       expect(d.number).toBeNull();
       provider.configured = false;
       const r = await tx(c).expect(424);
@@ -562,7 +563,7 @@ describe('Fase 6 — fiscal: configuração, certificado, XML recebido, motor e 
       const o2 = await (async () => {
         const p = await product(c1.t, {}, 5);
         const cust = (await c1.t.owner.get('/api/customers')).body[0].id;
-        const id = (await c1.t.owner.post('/api/sales/orders').set(H).send({ customerId: cust, warehouseId: c1.t.wh, items: [{ productId: p, quantity: 1, unitPrice: 20 }] }).expect(201)).body.id;
+        const id = (await c1.t.owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId: cust, warehouseId: c1.t.wh, items: [{ productId: p, quantity: 1, unitPrice: 20 }] }).expect(201)).body.id;
         await c1.t.owner.post(`/api/sales/orders/${id}/submit`).set(H).expect(200);
         return id;
       })();

@@ -36,7 +36,7 @@ describe('NFC-e dividida pelo limite de valor do cupom', () => {
     const p = (await owner.post('/api/products').set(H).send({ sku: `SP-${uid()}`, name: 'Item', suggestedPrice: price, costPrice: 1, ncm: '73181500' }).expect(201)).body.id;
     await owner.post('/api/stock/movements').set(H).send({ productId: p, warehouseId: wh, type: 'PURCHASE_ENTRY', quantity: qty }).expect(201);
     const c = (await owner.post('/api/customers').set(H).send({ kind: 'PF', name: `Cli ${uid()}` }).expect(201)).body.id;
-    const o = (await owner.post('/api/sales/orders').set(H).send({ customerId: c, warehouseId: wh, fiscalDocType, shipping, items: [{ productId: p, quantity: qty, unitPrice: price }] }).expect(201)).body.id;
+    const o = (await owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId: c, warehouseId: wh, fiscalDocType, shipping, items: [{ productId: p, quantity: qty, unitPrice: price }] }).expect(201)).body.id;
     await owner.post(`/api/sales/orders/${o}/submit`).set(H).expect(200);
     return o as string;
   }

@@ -51,7 +51,7 @@ describe('Fase 3 — compras, vendas, devoluções e comissões', () => {
   const balance = async (t: T, productId: string) =>
     ((await t.owner.get(`/api/stock/balances/${productId}`).expect(200)).body as any[])[0] ?? { onHand: 0, reserved: 0, available: 0 };
   const order = async (t: T, who: Agent, items: object[], extra: object = {}) =>
-    (await who.post('/api/sales/orders').set(H).send({ customerId: t.customer, warehouseId: t.wh, items, ...extra }).expect(201)).body as { id: string; number: number };
+    (await who.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId: t.customer, warehouseId: t.wh, items, ...extra }).expect(201)).body as { id: string; number: number };
   const submit = (who: Agent, id: string) => who.post(`/api/sales/orders/${id}/submit`).set(H);
   const advance = (who: Agent, id: string, to: string) => who.post(`/api/sales/orders/${id}/advance`).set(H).send({ to });
   const ship = async (t: T, id: string) => {
@@ -301,7 +301,7 @@ describe('Fase 3 — compras, vendas, devoluções e comissões', () => {
       const all = (await C.users.commercial_manager.agent.get('/api/sales/orders?limit=200').expect(200)).body.items.map((i: any) => i.number);
       expect(all).toEqual(expect.arrayContaining([mine.number, theirs.number]));
       // vendedor só vende em seu próprio nome
-      const forged = await C.users.salesperson.agent.post('/api/sales/orders').set(H).send({ customerId: C.customer, warehouseId: C.wh, salespersonId: C.salespersonId, items: [{ productId: p, quantity: 1 }] }).expect(201);
+      const forged = await C.users.salesperson.agent.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId: C.customer, warehouseId: C.wh, salespersonId: C.salespersonId, items: [{ productId: p, quantity: 1 }] }).expect(201);
       const d = (await C.owner.get(`/api/sales/orders/${forged.body.id}`)).body;
       expect(d.salesperson.name).toBe('Vera Vendedora');
       const d2 = (await C.owner.get(`/api/sales/orders/${theirs.id}`)).body;
@@ -388,9 +388,9 @@ describe('Fase 3 — compras, vendas, devoluções e comissões', () => {
       await B.owner.get(`/api/purchases/${pur.id}`).expect(404);
       await B.owner.post(`/api/purchases/${pur.id}/submit`).set(H).expect(404);
       const pb = await product(B); await stock(B, pb, 3);
-      await B.owner.post('/api/sales/orders').set(H).send({ customerId: A.customer, warehouseId: B.wh, items: [{ productId: pb, quantity: 1 }] }).expect(400);
-      await B.owner.post('/api/sales/orders').set(H).send({ customerId: B.customer, warehouseId: A.wh, items: [{ productId: pb, quantity: 1 }] }).expect(400);
-      await B.owner.post('/api/sales/orders').set(H).send({ customerId: B.customer, warehouseId: B.wh, items: [{ productId: p, quantity: 1 }] }).expect(400);
+      await B.owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId: A.customer, warehouseId: B.wh, items: [{ productId: pb, quantity: 1 }] }).expect(400);
+      await B.owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId: B.customer, warehouseId: A.wh, items: [{ productId: pb, quantity: 1 }] }).expect(400);
+      await B.owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId: B.customer, warehouseId: B.wh, items: [{ productId: p, quantity: 1 }] }).expect(400);
       await B.owner.post('/api/commission-rules').set(H).send({ name: 'x', kind: 'PERCENT', percent: 1, salespersonId: A.salespersonId }).expect(400);
       expect((await B.owner.get('/api/customers').expect(200)).body.map((c: any) => c.id)).not.toContain(A.customer);
       expect(JSON.stringify((await B.owner.get('/api/commissions').expect(200)).body)).not.toContain(A.salespersonId);

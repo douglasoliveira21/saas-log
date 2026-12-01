@@ -32,7 +32,12 @@ describe('Crédito do cliente e orçamentos', () => {
   });
   afterAll(async () => { await app.close(); });
 
-  const customer = async () => (await owner.post('/api/customers').set(H).send({ kind: 'PF', name: `Cli ${uid()}` }).expect(201)).body.id as string;
+  // crédito aprovado: estes testes tratam de limite e vendas a prazo (a regra "só à vista sem aprovação" tem teste próprio)
+  const customer = async () => {
+    const id = (await owner.post('/api/customers').set(H).send({ kind: 'PF', name: `Cli ${uid()}` }).expect(201)).body.id as string;
+    await owner.put(`/api/customers/${id}/credit-approval`).set(H).send({ approved: true }).expect(200);
+    return id;
+  };
   const order = (c: string, qty: number, pay: object = { paymentMethod: 'BOLETO', installments: 1, firstDueDate: day(10) }, extra: object = {}) =>
     owner.post('/api/sales/orders').set(H).send({ customerId: c, warehouseId: wh, items: [{ productId: prod, quantity: qty, unitPrice: 100 }], ...pay, ...extra });
 

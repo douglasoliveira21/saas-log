@@ -45,7 +45,7 @@ describe('Visão geral de pedidos e edição de estoque', () => {
     return id;
   };
   const order = async (t: T, productId: string, who: Agent = t.owner, to: string[] = []) => {
-    const o = (await who.post('/api/sales/orders').set(H).send({ customerId: t.customer, warehouseId: t.wh, ...(who === t.owner ? {} : { salespersonId: t.salespersonId }), items: [{ productId, quantity: 1, unitPrice: 100 }] }).expect(201)).body;
+    const o = (await who.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId: t.customer, warehouseId: t.wh, ...(who === t.owner ? {} : { salespersonId: t.salespersonId }), items: [{ productId, quantity: 1, unitPrice: 100 }] }).expect(201)).body;
     await who.post(`/api/sales/orders/${o.id}/submit`).set(H).expect(200);
     for (const s of to) await t.owner.post(`/api/sales/orders/${o.id}/advance`).set(H).send({ to: s }).expect(200);
     return o as { id: string; number: number };

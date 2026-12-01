@@ -3,7 +3,9 @@ import { Test } from '@nestjs/testing';
 import { PrismaClient } from '@prisma/client';
 import request from 'supertest';
 import { AppModule, configureApp } from '../src/app.module';
+import { systemContext } from '../src/common/auth';
 import { localToday } from '../src/sales/cutoff';
+import { SalesService } from '../src/sales/sales.service';
 
 const PASSWORD = 'Senha#Segura123';
 const H = { 'x-dh-csrf': '1' };
@@ -40,7 +42,7 @@ describe('Horário de corte das vendas e perfil do cliente na compra', () => {
     return id;
   };
   const confirmed = async (t: T, customerId: string, productId: string, extra: object = {}) => {
-    const o = (await t.owner.post('/api/sales/orders').set(H).send({ customerId, warehouseId: t.wh, items: [{ productId, quantity: 1, unitPrice: 50 }], ...extra }).expect(201)).body;
+    const o = (await t.owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId, warehouseId: t.wh, items: [{ productId, quantity: 1, unitPrice: 50 }], ...extra }).expect(201)).body;
     await t.owner.post(`/api/sales/orders/${o.id}/submit`).set(H).expect(200);
     return o.id as string;
   };
@@ -95,7 +97,7 @@ describe('Horário de corte das vendas e perfil do cliente na compra', () => {
 
     it('rascunho, cancelado e aguardando aprovação não contam como compra', async () => {
       const c = await customer(A); const p = await product(A);
-      const draft = (await A.owner.post('/api/sales/orders').set(H).send({ customerId: c, warehouseId: A.wh, items: [{ productId: p, quantity: 1, unitPrice: 50 }] }).expect(201)).body.id;
+      const draft = (await A.owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId: c, warehouseId: A.wh, items: [{ productId: p, quantity: 1, unitPrice: 50 }] }).expect(201)).body.id;
       expect(await profile(A, c)).toMatchObject({ type: 'NEW', orders: 0 });
       await A.owner.post(`/api/sales/orders/${draft}/submit`).set(H).expect(200);
       await A.owner.post(`/api/sales/orders/${draft}/cancel`).set(H).send({ reason: 'Desistiu' }).expect(200);
@@ -151,7 +153,11 @@ describe('Horário de corte das vendas e perfil do cliente na compra', () => {
     });
 
     it('pedido de marketplace não recebe corte (usa o prazo em horas)', async () => {
-      const id = await confirmed(A, await customer(A), await product(A), { channel: 'MARKETPLACE' });
+      // pedido de marketplace só é criado pela integração (contexto de sistema), não pela tela
+      const sales = app.get(SalesService); const sys = systemContext(A.tenantId);
+      const o = await sales.create(sys, { channel: 'MARKETPLACE', customerId: await customer(A), warehouseId: A.wh, items: [{ productId: await product(A), quantity: 1, unitPrice: 50 }] } as Parameters<SalesService['create']>[1]);
+      await sales.submit(sys, (o as { id: string }).id);
+      const id = (o as { id: string }).id;
       expect(await detail(A, id)).toMatchObject({ dispatchDate: null, dispatchDeferred: false });
     });
 

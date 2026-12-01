@@ -49,7 +49,7 @@ describe('MDF-e rodoviário (carga própria) com servidor de teste', () => {
     const customerId = (await owner.post('/api/customers').set(H).send({ kind: 'PJ', name: 'Cliente PJ', document: cnpj(), zipCode: '20000-000', street: 'Rua B', number: '2', district: 'Centro', city: 'Rio de Janeiro', state: 'RJ', email: 'c@teste.com' }).expect(201)).body.id;
     const p = (await owner.post('/api/products').set(H).send({ sku: `MD-${uid()}`, name: 'Parafuso M8', costPrice: 10, suggestedPrice: 50, ncm: '73181500', taxOrigin: 0, grossWeightG: 500 }).expect(201)).body.id as string;
     await owner.post('/api/stock/movements').set(H).send({ productId: p, warehouseId: wh, type: 'PURCHASE_ENTRY', quantity: 500 }).expect(201);
-    const o = (await owner.post('/api/sales/orders').set(H).send({ customerId, warehouseId: wh, fiscalDocType: 'NFE', shipping: 10, items: [{ productId: p, quantity: 3, unitPrice: 33.33 }] }).expect(201)).body.id as string;
+    const o = (await owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId, warehouseId: wh, fiscalDocType: 'NFE', shipping: 10, items: [{ productId: p, quantity: 3, unitPrice: 33.33 }] }).expect(201)).body.id as string;
     await owner.post(`/api/sales/orders/${o}/submit`).set(H).expect(200);
     if (withNfe) {
       const d = (await fiscal.post('/api/fiscal/outgoing/prepare').set(H).send({ salesOrderId: o, paymentMethod: 'PIX' }).expect(200)).body;

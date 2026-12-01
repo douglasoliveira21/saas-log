@@ -136,6 +136,8 @@ describe('Emissão fiscal por provedor (Focus NFe simulado): NF-e e NFC-e', () =
     } else {
       customerId = (await t.owner.post('/api/customers').set(H).send({ kind: 'PF', name: `Consumidor ${uid()}` }).expect(201)).body.id;
     }
+    // a regra "sem crédito aprovado, só à vista" vale para pedido sem forma de pagamento; aqui a forma é informada ao preparar a nota
+    await t.owner.put(`/api/customers/${customerId}/credit-approval`).set(H).send({ approved: true }).expect(200);
     const p = await product(t);
     const o = (await t.owner.post('/api/sales/orders').set(H).send({ customerId, warehouseId: t.wh, fiscalDocType, items: [{ productId: p, quantity: 2, unitPrice: 50 }] }).expect(201)).body.id as string;
     await t.owner.post(`/api/sales/orders/${o}/submit`).set(H).expect(200);
