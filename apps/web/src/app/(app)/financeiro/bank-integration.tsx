@@ -10,7 +10,7 @@ interface BankConfig {
   clientNumber?: string | null; settlementAccountId?: string | null; finePct?: number; interestMonthPct?: number; boletoWithPix?: boolean; useFiscalCertificate?: boolean;
   hasClientId?: boolean; hasCertificate?: boolean; webhookRegisteredAt?: string | null; pixWebhookAt?: string | null; lastTestAt?: string | null; lastTestResult?: string | null;
 }
-interface Account { id: string; name: string; active: boolean }
+interface Account { id: string; name: string; active: boolean; bankName?: string | null }
 const when = (s?: string | null) => (s ? new Date(s).toLocaleString('pt-BR') : null);
 
 /** Configuração do Sicoob (boleto e Pix) desta empresa. Credenciais e certificado ficam criptografados e nunca voltam para a tela. */
@@ -21,8 +21,9 @@ export function BankIntegration({ canManage }: { canManage: boolean }) {
   const [ok, setOk] = useState('');
   const [busy, setBusy] = useState('');
   const [certName, setCertName] = useState('');
+  const [accId, setAccId] = useState('');
   useEffect(() => {
-    api<BankConfig>('/finance/bank-integration').then(setCfg).catch((e) => setError(e.message));
+    api<BankConfig>('/finance/bank-integration').then((c) => { setCfg(c); setAccId(c.settlementAccountId ?? ''); }).catch((e) => setError(e.message));
     api<Account[]>('/finance/accounts').then((a) => setAccounts(a.filter((x) => x.active))).catch(() => undefined);
   }, []);
   if (!cfg) return <div className="card"><p className="muted">Carregando configuração bancária…</p></div>;
@@ -54,6 +55,28 @@ export function BankIntegration({ canManage }: { canManage: boolean }) {
       (form.elements.namedItem('certificate') as HTMLInputElement).value = '';
     } catch (err) { setError((err as Error).message); } finally { setBusy(''); }
   }
+  /** Cria a conta financeira "Sicoob" (cooperativa e conta do formulário) e já deixa selecionada. */
+  async function createSicoobAccount() {
+    setBusy('account'); setError(''); setOk('');
+    try {
+      const val = (id: string) => (document.getElementById(id) as HTMLInputElement | null)?.value.trim() ?? '';
+      const coop = val('bk-coop'); const cc = val('bk-cc');
+      const name = cc ? `Sicoob ${cc}`.slice(0, 80) : 'Sicoob';
+      const all = await api<Account[]>('/finance/accounts');
+      // já existe com este nome (talvez desativada): reaproveita e reativa em vez de duplicar
+      const existing = all.find((x) => x.name.trim().toLowerCase() === name.toLowerCase());
+      let id: string;
+      if (existing) {
+        if (!existing.active) await api(`/finance/accounts/${existing.id}/active`, 'PUT', { active: true });
+        id = existing.id;
+      } else {
+        id = (await api<{ id: string }>('/finance/accounts', 'POST', { name, kind: 'BANK', bankName: 'Sicoob', ...(coop ? { agency: coop.slice(0, 20) } : {}), ...(cc ? { accountNumber: cc.slice(0, 30) } : {}) })).id;
+      }
+      const list = await api<Account[]>('/finance/accounts'); setAccounts(list.filter((x) => x.active)); setAccId(id);
+      setOk('Conta financeira do Sicoob criada e selecionada. Clique em “Salvar configuração”.');
+    } catch (err) { setError((err as Error).message); } finally { setBusy(''); }
+  }
+
   async function action(kind: 'test' | 'webhooks') {
     setBusy(kind); setError(''); setOk('');
     try {
@@ -76,8 +99,9 @@ export function BankIntegration({ canManage }: { canManage: boolean }) {
       <div><label htmlFor="bk-cc">Conta corrente</label><input id="bk-cc" name="accountNumber" defaultValue={cfg.accountNumber ?? ''} placeholder="69.697-8" /></div>
       <div><label htmlFor="bk-pix">Chave Pix da conta</label><input id="bk-pix" name="pixKey" defaultValue={cfg.pixKey ?? ''} placeholder="CNPJ, e-mail, telefone ou chave aleatória" /></div>
       <div><label htmlFor="bk-acc">Conta financeira de recebimento</label>
-        <select id="bk-acc" name="settlementAccountId" defaultValue={cfg.settlementAccountId ?? ''}><option value="">Selecione…</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
-        <small className="muted">Onde o pagamento é lançado na baixa automática.</small></div>
+        <select id="bk-acc" name="settlementAccountId" value={accId} onChange={(e) => setAccId(e.target.value)}><option value="">Selecione…</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}{a.bankName ? ` · ${a.bankName}` : ''}</option>)}</select>
+        <small className="muted">Onde o pagamento é lançado na baixa automática. {!accounts.some((a) => /sicoob/i.test(`${a.name} ${a.bankName ?? ''}`)) && 'Ainda não há conta do Sicoob cadastrada.'}</small>
+        {!accounts.some((a) => /sicoob/i.test(`${a.name} ${a.bankName ?? ''}`)) && <button type="button" className="btn sm" style={{ marginTop: 6 }} disabled={!!busy} onClick={createSicoobAccount}>{busy === 'account' ? 'Criando…' : '+ Criar conta Sicoob'}</button>}</div>
       <div><label htmlFor="bk-fine">Multa após o vencimento (%)</label><input id="bk-fine" name="finePct" inputMode="decimal" defaultValue={cfg.finePct ?? 0} /><small className="muted">Até 10% para empresas (CNPJ). Para pessoa física (CPF) o boleto usa no máximo 2%, como manda a lei.</small></div>
       <div><label htmlFor="bk-int">Juros de mora (% ao mês)</label><input id="bk-int" name="interestMonthPct" inputMode="decimal" defaultValue={cfg.interestMonthPct ?? 0} /><small className="muted">Usual: 1% ao mês. Acima disso, veja o aviso.</small>{(cfg.interestMonthPct ?? 0) > 1 && <small style={{ display: 'block', color: 'var(--warn, #b45309)' }}>Atenção: juros acima de 1% ao mês podem ser considerados abusivos e reduzidos na Justiça (Lei da Usura / Código Civil). Recomenda-se prever a taxa no contrato com o cliente.</small>}</div>
       <div><label htmlFor="bk-cert">Certificado A1 (.pfx/.p12) — opcional</label><input id="bk-cert" name="certificate" type="file" accept=".p12,.pfx" onChange={(e) => setCertName(e.target.files?.[0]?.name ?? '')} />
