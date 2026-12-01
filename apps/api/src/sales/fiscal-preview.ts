@@ -19,7 +19,7 @@ export async function buildFiscalPreview(tx: Tx, tenantId: string, orderId: stri
     include: {
       customer: true,
       warehouse: { include: { establishment: { include: { company: true } } } },
-      items: { include: { product: { select: { sku: true, name: true, ncm: true, cest: true, taxOrigin: true, saleUnit: true, barcode: true } } }, orderBy: { id: 'asc' } },
+      items: { include: { product: { select: { sku: true, name: true, ncm: true, cest: true, taxOrigin: true, saleUnit: true, unitsPerBox: true, barcode: true } } }, orderBy: { id: 'asc' } },
     },
   });
   const est = order.warehouse.establishment;
@@ -87,7 +87,7 @@ export async function buildFiscalPreview(tx: Tx, tenantId: string, orderId: stri
       street: c.street, number: c.number, district: c.district, city: c.city, state: c.state, zipCode: c.zipCode,
     },
     items: order.items.map((i, n) => ({
-      line: n + 1, sku: i.product.sku, name: i.product.name, ncm: i.product.ncm, cest: i.product.cest, gtin: i.product.barcode, unit: i.product.saleUnit,
+      line: n + 1, sku: i.product.sku, name: i.product.name, ncm: i.product.ncm, cest: i.product.cest, gtin: i.product.barcode, unit: i.product.unitsPerBox ? 'UN' : i.product.saleUnit,
       quantity: i.quantity, unitPrice: i.unitPrice.toString(), discountPct: i.discountPct.toString(), total: i.total.toString(),
     })),
     totals: { subtotal: order.subtotal.toString(), discount: order.discountTotal.toString(), shipping: order.shipping.toString(), total: order.total.toString() },

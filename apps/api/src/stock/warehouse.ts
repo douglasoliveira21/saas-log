@@ -179,7 +179,7 @@ export class WarehouseService {
   pickingList(ctx: AuthContext, orderIds: string[]) {
     if (!orderIds.length || orderIds.length > 50) throw new BadRequestException('Escolha de 1 a 50 pedidos.');
     return this.prisma.withContext(ctx, async (tx) => {
-      const orders = await tx.salesOrder.findMany({ where: { tenantId: ctx.tenantId!, id: { in: orderIds } }, include: { customer: { select: { name: true, minShelfLifeDays: true } }, warehouse: { select: { code: true, id: true } }, items: { include: { product: { select: { sku: true, name: true, barcode: true, trackLots: true, saleUnit: true, images: { where: { position: 0 }, select: { id: true }, take: 1 } } } } } }, orderBy: { number: 'asc' } });
+      const orders = await tx.salesOrder.findMany({ where: { tenantId: ctx.tenantId!, id: { in: orderIds } }, include: { customer: { select: { name: true, minShelfLifeDays: true } }, warehouse: { select: { code: true, id: true } }, items: { include: { product: { select: { sku: true, name: true, barcode: true, trackLots: true, saleUnit: true, unitsPerBox: true, images: { where: { position: 0 }, select: { id: true }, take: 1 } } } } } }, orderBy: { number: 'asc' } });
       if (orders.length !== new Set(orderIds).size) throw new NotFoundException('Algum pedido não foi encontrado.');
       if (orders.some((o) => !['CONFIRMED', 'PICKING'].includes(o.status))) throw new ConflictException('A lista é só para pedidos confirmados ou em separação.');
       if (new Set(orders.map((o) => o.warehouse.id)).size > 1) throw new ConflictException('Os pedidos são de depósitos diferentes: gere uma lista por depósito.');
@@ -191,7 +191,7 @@ export class WarehouseService {
       for (const o of orders) for (const i of o.items) minDays.set(i.productId, Math.max(minDays.get(i.productId) ?? 0, minOf(o)));
       const need = new Map<string, { sku: string; name: string; barcode: string | null; imageId?: string; unit: string; tracked: boolean; qty: number; orders: { number: number; qty: number }[] }>();
       for (const o of orders) for (const i of o.items) {
-        const n = need.get(i.productId) ?? { sku: i.product.sku, name: i.product.name, barcode: i.product.barcode, imageId: i.product.images[0]?.id, unit: i.product.saleUnit, tracked: i.product.trackLots, qty: 0, orders: [] };
+        const n = need.get(i.productId) ?? { sku: i.product.sku, name: i.product.name, barcode: i.product.barcode, imageId: i.product.images[0]?.id, unit: i.product.unitsPerBox ? 'UN' : i.product.saleUnit, tracked: i.product.trackLots, qty: 0, orders: [] };
         n.qty += i.quantity; n.orders.push({ number: o.number, qty: i.quantity }); need.set(i.productId, n);
       }
       const lines = [];

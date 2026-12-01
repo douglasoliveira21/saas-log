@@ -25,6 +25,7 @@ export const PERMISSIONS = {
   'sales.view_all': 'Consultar pedidos de todos os vendedores',
   'sales.create': 'Criar, editar e enviar pedidos de venda; cancelar',
   'sales.approve': 'Aprovar pedidos com desconto acima do limite ou preço abaixo do mínimo',
+  'sales.price_edit': 'Alterar o preço unitário dos produtos em pedidos e orçamentos (sem esta permissão vale sempre o preço da tabela)',
   'sales.fulfill': 'Separar, embalar, expedir e entregar pedidos',
   'sales.return': 'Registrar devoluções de venda',
   'commissions.view': 'Consultar comissões (próprias, ou todas com sales.view_all)',
@@ -88,7 +89,7 @@ export const SYSTEM_ROLES: SystemRoleDef[] = [
     key: 'commercial_manager',
     name: 'Gerente comercial',
     permissions: [
-      ...operational, 'management.view', 'management.manage', 'credit.manage', 'products.manage', ...salesRead, 'customers.manage', 'sales.create', 'sales.approve', 'sales.return', 'commissions.view', 'commissions.manage', 'notifications.manage', 'integrations.view', 'pricing.view', 'pricing.manage', 'reports.view',
+      ...operational, 'management.view', 'management.manage', 'credit.manage', 'products.manage', ...salesRead, 'customers.manage', 'sales.create', 'sales.approve', 'sales.price_edit', 'sales.return', 'commissions.view', 'commissions.manage', 'notifications.manage', 'integrations.view', 'pricing.view', 'pricing.manage', 'reports.view',
     ],
   },
   { key: 'buyer', name: 'Comprador', permissions: [...operational, 'suppliers.view', 'suppliers.manage', 'purchases.view', 'purchases.create', 'fiscal.view', 'fiscal.import'] },

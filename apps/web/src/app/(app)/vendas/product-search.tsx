@@ -4,9 +4,9 @@ import { Check, ChevronDown, ImageOff, Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Dialog } from '@/components/ui';
 import { api } from '@/lib/api';
-import { brl } from '@/lib/format';
+import { brlNum, isPackProduct, tablePrices } from '@/lib/packs';
 
-export interface PickProduct { id: string; sku: string; name: string; suggestedPrice: string | null; wholesalePrice?: string | null; images?: { id: string }[] }
+export interface PickProduct { id: string; sku: string; name: string; suggestedPrice: string | null; wholesalePrice?: string | null; saleUnit?: string | null; unitsPerBox?: number | null; images?: { id: string }[] }
 
 /** Miniatura da foto principal (WebP leve, carregada só quando aparece na tela); sem foto, um ícone neutro. */
 export function ProductThumb({ p, size, quality = 96 }: { p: PickProduct; size: number; quality?: number }) {
@@ -34,8 +34,8 @@ export function ProductField({ product, onOpen }: { product: PickProduct | undef
  * Pop-up de busca de produtos: grade de cards com foto grande, nome, código e preço. Dá para marcar vários cards de uma vez
  * (ou "Selecionar todos da tela") e adicionar tudo ao pedido. Produtos que já estão em outra linha aparecem bloqueados.
  */
-export function ProductSearchDialog({ initial, usedIds, priceLabel, priceOf, onConfirm, onClose, single }: {
-  initial: PickProduct[]; usedIds: Set<string>; priceLabel: string; priceOf: (p: PickProduct) => string | null;
+export function ProductSearchDialog({ initial, usedIds, table, onConfirm, onClose, single }: {
+  initial: PickProduct[]; usedIds: Set<string>; table: string;
   onConfirm: (picked: PickProduct[]) => void; onClose: () => void; single?: boolean;
 }) {
   const [query, setQuery] = useState('');
@@ -76,7 +76,7 @@ export function ProductSearchDialog({ initial, usedIds, priceLabel, priceOf, onC
   const n = chosen.size;
 
   return (
-    <Dialog title="Escolher produtos" description={`Toque nos cards para marcar. Preços da tabela de ${priceLabel}.`} onClose={onClose} xl>
+    <Dialog title="Escolher produtos" description={`Toque nos cards para marcar. Preços da tabela de ${table === 'WHOLESALE' ? 'atacado' : 'varejo'}.`} onClose={onClose} xl>
       <div className="ps">
         <div className="ps-bar">
           <label className="ps-search"><Search size={16} aria-hidden /><input type="search" aria-label="Buscar produto por nome ou código" placeholder="Buscar produto ou código…" value={query} onChange={(e) => setQuery(e.target.value)} autoComplete="off" /></label>
@@ -85,13 +85,13 @@ export function ProductSearchDialog({ initial, usedIds, priceLabel, priceOf, onC
 
         <div className="ps-grid" role="group" aria-label="Produtos encontrados" aria-busy={loading}>
           {items.map((p) => {
-            const used = usedIds.has(p.id); const on = chosen.has(p.id); const price = priceOf(p);
+            const used = usedIds.has(p.id); const on = chosen.has(p.id); const tp = tablePrices(p, table); const pack = isPackProduct(p);
             return (
               <button type="button" key={p.id} role="checkbox" aria-checked={on} disabled={used} className={`ps-card${on ? ' on' : ''}${used ? ' used' : ''}`} onClick={() => toggle(p)}>
                 <span className="ps-photo"><ProductThumb p={p} size={160} quality={256} /><span className="ps-check" aria-hidden>{on && <Check size={16} />}</span></span>
                 <strong className="ps-name">{p.name}</strong>
                 <small className="ps-sku">{p.sku}</small>
-                <span className="ps-price">{used ? <span className="badge">Já no pedido</span> : price ? brl(price) : <span className="muted">Sem preço</span>}</span>
+                <span className="ps-price">{used ? <span className="badge">Já no pedido</span> : pack && tp.box !== null ? <><span>{brlNum(tp.box)} <small>cx c/ {tp.per}</small></span><small className="ps-unit">{brlNum(tp.unit as number)} cada unidade</small></> : tp.unit !== null ? brlNum(tp.unit) : <span className="muted">Sem preço</span>}</span>
               </button>
             );
           })}

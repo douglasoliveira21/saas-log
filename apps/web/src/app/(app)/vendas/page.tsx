@@ -1,6 +1,6 @@
 'use client';
 
-import { FileText, Plus, Printer, Search, ShoppingCart, Trash2 } from 'lucide-react';
+import { FileText, Lock, Plus, Printer, Search, ShoppingCart, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { type Address, brl, dateBr, formatPhone, fullAddress, ORDER_STATUS } from '@/lib/format';
@@ -16,6 +16,7 @@ import { BoletoActions, DeliveryProofs, printPackage } from './documents';
 import { SicoobAllBoletos, SicoobInstallment, useOrderCharges } from './sicoob';
 import { EmitInvoice } from './fiscal-emit';
 import { ProductField, ProductSearchDialog } from './product-search';
+import { brlNum, isPackProduct, linePrice, tablePrices, type SellMode } from '@/lib/packs';
 
 const FISCAL_STATUS: Record<string, string> = { DRAFT: 'Em preparação', PENDING_VALIDATION: 'Com pendências', READY_TO_TRANSMIT: 'Pronta para transmitir', TRANSMITTING: 'Transmitindo', PENDING_CONSULT: 'Aguardando SEFAZ', COMMUNICATION_FAILURE: 'Falha de comunicação', REJECTED: 'Rejeitada', AUTHORIZED: 'Autorizada', CANCELLED: 'Cancelada', DENIED: 'Denegada' };
 import type { PaymentTerm } from '@/components/payment-terms';
@@ -32,15 +33,16 @@ interface Detail extends OrderRow {
   fulfillment?: { pickingBy: string | null; packedBy: string | null };
   fiscalDocuments?: { id: string; model: string; number: number | null; series: number | null; status: string; accessKey: string | null; environment: string }[];
   customerId: string; warehouseId: string; fiscalDocType: FiscalChoice; installmentCount: number; firstDueDate: string | null; installmentIntervalDays: number; installments: { id: string; hasBoleto?: boolean; cancelReason?: string | null; installmentNo: number; installmentTotal: number; dueDate: string; amount: string; status: string }[]; notes?: string | null; subtotal: string; discountTotal: string; shipping: string; approvalReason: string | null; cancelReason: string | null; warehouse: { code: string };
-  items: { id: string; productId: string; quantity: number; unitPrice: string; discountPct: string; total: string; returnedQty: number; costSnapshot?: string | null; product: { sku: string; name: string } }[];
+  items: { id: string; productId: string; quantity: number; unitPrice: string; discountPct: string; total: string; returnedQty: number; costSnapshot?: string | null; sellMode?: SellMode; packSize?: number | null; packPrice?: string | null; product: { sku: string; name: string; saleUnit?: string | null } }[];
 }
-interface Product { id: string; sku: string; name: string; suggestedPrice: string | null; wholesalePrice?: string | null; images?: { id: string }[] }
+interface Product { id: string; sku: string; name: string; suggestedPrice: string | null; wholesalePrice?: string | null; saleUnit?: string | null; unitsPerBox?: number | null; images?: { id: string }[] }
 interface Customer extends Address { id: string; name: string; kind?: string; document?: string | null; priceTable?: string }
 interface Seller { id: string; name: string; active: boolean }
 /** Condição de boleto já gravada no rascunho em edição. */
 interface SavedDue { customerId: string; firstDueDate: string; dueDay: number | null }
 interface Warehouse { id: string; code: string; name: string; active: boolean }
-interface Line { productId: string; quantity: string; unitPrice: string; discountPct: string }
+/** `mode` PACK: quantity = caixas e unitPrice = preço da caixa; UNIT: quantity = unidades e unitPrice = preço da unidade. */
+interface Line { productId: string; quantity: string; unitPrice: string; discountPct: string; mode: SellMode }
 
 const CHANNELS: [string, string][] = [['DIRECT', 'Atendimento comercial'], ['WHATSAPP', 'WhatsApp'], ['PHONE', 'Telefone'], ['EMAIL', 'E-mail'], ['STORE', 'Loja física'], ['WEB', 'Loja virtual'], ['REPRESENTATIVE', 'Representante']];
 const suggestFiscal = (c?: Customer): FiscalChoice | undefined => (c?.document ? (c.document.replace(/\D/g, '').length === 14 ? 'NFE' : 'NFCE') : undefined);
@@ -50,6 +52,7 @@ const PAGE_SIZE = 50;
 
 export default function VendasPage() {
   const { can, me } = useSession();
+  const canEditPrice = can('sales.price_edit');
   const ui = useUi();
   const [sellers, setSellers] = useState<Seller[]>([]);
   const [rows, setRows] = useState<OrderRow[] | null>(null);
@@ -68,7 +71,7 @@ export default function VendasPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [whs, setWhs] = useState<Warehouse[]>([]);
-  const [lines, setLines] = useState<Line[]>([{ productId: '', quantity: '1', unitPrice: '', discountPct: '' }]);
+  const [lines, setLines] = useState<Line[]>([{ productId: '', quantity: '1', unitPrice: '', discountPct: '', mode: 'UNIT' }]);
   const [meta, setMeta] = useState({ paymentTermId: '', priceTable: 'RETAIL', salespersonId: '', customerId: '', warehouseId: '', channel: 'DIRECT', shipping: '', notes: '', fiscalDocType: 'NONE' as FiscalChoice, paymentMethod: '', installments: '1', firstDueDate: '', intervalDays: '30' });
   const [terms, setTerms] = useState<{ configured: boolean; items: PaymentTerm[] }>({ configured: false, items: [] });
   const [selected, setSelected] = useState<string[]>([]);
@@ -144,7 +147,7 @@ export default function VendasPage() {
     setError(''); setStep(0); autoDue.current = '';
     setForm({ id: d?.id, saved: d?.firstDueDate ? { customerId: d.customerId, firstDueDate: d.firstDueDate.slice(0, 10), dueDay: d.dueDay ?? null } : null });
     setMeta(d ? { paymentTermId: d.paymentTermId ?? '', priceTable: d.priceTable ?? 'RETAIL', salespersonId: d.salesperson && (!sellers.length || sellers.some((s) => s.id === d.salesperson!.id)) ? d.salesperson.id : '', customerId: d.customerId, warehouseId: d.warehouseId, channel: d.channel, shipping: String(Number(d.shipping) || ''), notes: d.notes ?? '', fiscalDocType: d.fiscalDocType ?? 'NONE', paymentMethod: d.paymentMethod ?? '', installments: String(d.installmentCount ?? 1), firstDueDate: d.firstDueDate?.slice(0, 10) ?? '', intervalDays: String(d.installmentIntervalDays ?? 30) } : { paymentTermId: '', priceTable: customers[0]?.priceTable ?? 'RETAIL', salespersonId: '', customerId: customers[0]?.id ?? '', warehouseId: whs[0]?.id ?? '', channel: 'DIRECT', shipping: '', notes: '', fiscalDocType: 'NONE', paymentMethod: '', installments: '1', firstDueDate: '', intervalDays: '30' });
-    setLines(d ? d.items.map((i) => ({ productId: i.productId, quantity: String(i.quantity), unitPrice: i.unitPrice, discountPct: String(Number(i.discountPct) || '') })) : [{ productId: '', quantity: '1', unitPrice: '', discountPct: '' }]);
+    setLines(d ? d.items.map((i): Line => i.sellMode === 'PACK' && i.packSize ? ({ productId: i.productId, quantity: String(i.quantity / i.packSize), unitPrice: i.packPrice ?? i.unitPrice, discountPct: String(Number(i.discountPct) || ''), mode: 'PACK' }) : ({ productId: i.productId, quantity: String(i.quantity), unitPrice: i.unitPrice, discountPct: String(Number(i.discountPct) || ''), mode: 'UNIT' })) : [{ productId: '', quantity: '1', unitPrice: '', discountPct: '', mode: 'UNIT' }]);
   }
 
   async function save(confirm = true) {
@@ -154,7 +157,7 @@ export default function VendasPage() {
     const { installments, firstDueDate, intervalDays, paymentTermId, ...rest } = meta;
     const body = {
       ...rest, paymentTermId: meta.paymentMethod === 'BOLETO' ? paymentTermId || undefined : undefined, salespersonId: rest.salespersonId || undefined, ...(meta.paymentMethod === 'BOLETO' ? { installments: Number(installments) || 1, firstDueDate, intervalDays: Number(intervalDays) || 30 } : {}), shipping: num(meta.shipping) ?? 0, notes: meta.notes || undefined,
-      items: lines.filter((l) => l.productId).map((l) => ({ productId: l.productId, quantity: Number(l.quantity), unitPrice: num(l.unitPrice), discountPct: num(l.discountPct) })),
+      items: lines.filter((l) => l.productId).map((l) => ({ productId: l.productId, quantity: Number(l.quantity), unitPrice: num(l.unitPrice), discountPct: num(l.discountPct), sellMode: l.mode })),
     };
     try {
       const r = form?.id ? await api<{ id: string }>(`/sales/orders/${form.id}`, 'PUT', body) : await api<{ id: string }>('/sales/orders', 'POST', body);
@@ -185,24 +188,26 @@ export default function VendasPage() {
     }
     setStep(step + 1);
   }
-  const priceOf = (p: Product | undefined, table: string) => (table === 'WHOLESALE' && p?.wholesalePrice ? p.wholesalePrice : p?.suggestedPrice ?? null);
   /** Troca a tabela (varejo/atacado) e refaz o preço das linhas já escolhidas com o preço da nova tabela. */
   const changeTable = (table: string, extra: Partial<typeof meta> = {}) => {
     setMeta({ ...meta, ...extra, priceTable: table });
-    setLines(lines.map((l) => { const p = products.find((x) => x.id === l.productId); return p ? { ...l, unitPrice: priceOf(p, table) ?? l.unitPrice } : l; }));
+    setLines(lines.map((l) => { const p = products.find((x) => x.id === l.productId); return p ? { ...l, unitPrice: linePrice(p, table, l.mode) || l.unitPrice } : l; }));
   };
   const setLine = (i: number, patch: Partial<Line>) => setLines(lines.map((l, k) => (k === i ? { ...l, ...patch } : l)));
   // pop-up de busca de produtos: 'line' troca o produto de uma linha; 'add' acrescenta novas linhas
   const [picker, setPicker] = useState<{ index: number | null } | null>(null);
-  const emptyLine = (): Line => ({ productId: '', quantity: '1', unitPrice: '', discountPct: '' });
+  const emptyLine = (): Line => ({ productId: '', quantity: '1', unitPrice: '', discountPct: '', mode: 'UNIT' });
+  /** Troca caixa fechada ↔ unidade solta: refaz o preço com o da tabela para o modo escolhido. */
+  const setMode = (i: number, mode: SellMode) => setLines((cur) => cur.map((l, k) => { if (k !== i) return l; const p = products.find((x) => x.id === l.productId); return { ...l, mode, unitPrice: linePrice(p, meta.priceTable, mode) || l.unitPrice }; }));
   function applyPicked(index: number | null, picked: Product[]) {
     if (!picked.length) return;
     setProducts((cur) => [...cur, ...picked.filter((p) => !cur.some((x) => x.id === p.id))]);
-    const mk = (p: Product): Line => ({ ...emptyLine(), productId: p.id, unitPrice: priceOf(p, meta.priceTable) ?? '' });
+    const modeOf = (p: Product): SellMode => (isPackProduct(p) ? 'PACK' : 'UNIT');
+    const mk = (p: Product): Line => ({ ...emptyLine(), productId: p.id, mode: modeOf(p), unitPrice: linePrice(p, meta.priceTable, modeOf(p)) });
     setLines((cur) => {
       const next = [...cur];
       const rest = [...picked];
-      if (index !== null && next[index]) { const first = rest.shift()!; next[index] = { ...next[index], productId: first.id, unitPrice: priceOf(first, meta.priceTable) ?? next[index].unitPrice }; }
+      if (index !== null && next[index]) { const first = rest.shift()!; next[index] = { ...next[index], productId: first.id, mode: modeOf(first), unitPrice: linePrice(first, meta.priceTable, modeOf(first)) || next[index].unitPrice }; }
       // as linhas vazias do fim do pedido são aproveitadas antes de criar novas
       let at = index !== null ? index + 1 : next.length;
       if (index === null) { while (next.length && !next[next.length - 1].productId) { next.pop(); } at = next.length; }
@@ -310,13 +315,20 @@ export default function VendasPage() {
           {step === 1 && (
           <div className="form-sec"><span className="num-badge">2</span><div>
             <h3>Produtos</h3>
-            <p className="sub">Ao escolher o produto, o preço da tabela de {meta.priceTable === 'WHOLESALE' ? 'atacado' : 'varejo'} é preenchido (produto sem preço de atacado usa o de varejo). Você pode ajustar o preço e dar desconto em %.</p>
+            <p className="sub">Ao escolher o produto, o preço da tabela de {meta.priceTable === 'WHOLESALE' ? 'atacado' : 'varejo'} é preenchido (produto sem preço de atacado usa o de varejo). {canEditPrice ? 'Você pode ajustar o preço e dar desconto em %.' : 'O preço vem da tabela e é travado (só gerentes alteram). Você pode dar desconto em %, dentro do limite da empresa.'}</p>
             <div className="line-grid head" aria-hidden><span>Produto</span><span>Qtd.</span><span>Preço (R$)</span><span>Desc. %</span><span style={{ textAlign: 'right' }}>Total</span><span /></div>
             {lines.map((l, i) => (
               <div className="line-grid" key={i}>
-                <ProductField product={products.find((x) => x.id === l.productId)} onOpen={() => setPicker({ index: i })} />
-                <input aria-label="Quantidade" inputMode="numeric" placeholder="Qtd." value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
-                <input aria-label="Preço unitário" inputMode="decimal" placeholder="0,00" value={l.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} />
+                <div style={{ minWidth: 0 }}>
+                  <ProductField product={products.find((x) => x.id === l.productId)} onOpen={() => setPicker({ index: i })} />
+                  {(() => { const lp = products.find((x) => x.id === l.productId); if (!lp || !isPackProduct(lp)) return null; const t = tablePrices(lp, meta.priceTable); return (
+                    <div className="pack-opts">
+                      <span className="seg" role="group" aria-label="Como vender"><button type="button" aria-pressed={l.mode === 'PACK'} onClick={() => setMode(i, 'PACK')}>Caixa fechada</button><button type="button" aria-pressed={l.mode === 'UNIT'} onClick={() => setMode(i, 'UNIT')}>Unidade</button></span>
+                      <span className="pack-info">Caixa c/ {t.per} un: <strong>{t.box !== null ? brlNum(t.box) : '—'}</strong> · Unidade: <strong>{t.unit !== null ? brlNum(t.unit) : '—'}</strong>{l.mode === 'PACK' && Number(l.quantity) > 0 && <> · {Number(l.quantity) * (t.per ?? 0)} un no total</>}</span>
+                    </div>); })()}
+                </div>
+                <input aria-label={l.mode === 'PACK' ? 'Quantidade de caixas' : 'Quantidade'} inputMode="numeric" placeholder={l.mode === 'PACK' ? 'cx' : 'Qtd.'} value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
+                <span className={`price-cell${canEditPrice ? '' : ' locked'}`} title={canEditPrice ? undefined : 'Preço definido pela tabela. Só quem tem permissão de alterar preços (gerente) pode editar.'}>{!canEditPrice && <Lock size={13} aria-hidden />}<input aria-label={canEditPrice ? 'Preço unitário' : 'Preço unitário (travado pela tabela)'} inputMode="decimal" placeholder="0,00" value={l.unitPrice} readOnly={!canEditPrice} tabIndex={canEditPrice ? undefined : -1} onChange={(e) => setLine(i, { unitPrice: e.target.value })} /></span>
                 <input aria-label="Desconto %" inputMode="decimal" placeholder="0" value={l.discountPct} onChange={(e) => setLine(i, { discountPct: e.target.value })} />
                 <span className="tot">{brl(calc.items[i]?.total ?? 0)}</span>
                 {lines.length > 1 ? <button type="button" className="btn sm" aria-label="Remover item" onClick={() => setLines(lines.filter((_, k) => k !== i))}><Trash2 aria-hidden /></button> : <span />}
@@ -520,7 +532,7 @@ export default function VendasPage() {
             <div className="table-wrap">
               <table>
                 <thead><tr><th>Produto</th><th>Qtd.</th><th className="num">Preço</th><th>Desc.</th><th className="num">Total</th><th>Devolvido</th></tr></thead>
-                <tbody>{detail.items.map((i) => <tr key={i.id}><td>{i.product.sku} — {i.product.name}</td><td>{i.quantity}</td><td className="num">{brl(i.unitPrice)}</td><td>{Number(i.discountPct)}%</td><td className="num">{brl(i.total)}</td><td>{i.returnedQty}</td></tr>)}</tbody>
+                <tbody>{detail.items.map((i) => <tr key={i.id}><td>{i.product.sku} — {i.product.name}</td><td>{i.sellMode === 'PACK' && i.packSize ? <>{i.quantity / i.packSize} cx<div className="muted" style={{ fontSize: '0.76rem' }}>{i.quantity} un · cx c/ {i.packSize}</div></> : i.quantity}</td><td className="num">{i.sellMode === 'PACK' && i.packPrice ? <>{brl(i.packPrice)}<div className="muted" style={{ fontSize: '0.76rem' }}>{brl(i.unitPrice)} / un</div></> : brl(i.unitPrice)}</td><td>{Number(i.discountPct)}%</td><td className="num">{brl(i.total)}</td><td>{i.returnedQty}</td></tr>)}</tbody>
               </table>
             </div>
             {can('management.view') && (() => {
@@ -541,8 +553,7 @@ export default function VendasPage() {
         <ProductSearchDialog
           initial={products}
           usedIds={new Set(lines.filter((_, k) => k !== picker.index).map((l) => l.productId).filter(Boolean))}
-          priceLabel={meta.priceTable === 'WHOLESALE' ? 'atacado' : 'varejo'}
-          priceOf={(p) => priceOf(p, meta.priceTable)}
+          table={meta.priceTable}
           single={false}
           onConfirm={(picked) => applyPicked(picker.index, picked)}
           onClose={() => setPicker(null)}

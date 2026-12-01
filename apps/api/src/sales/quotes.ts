@@ -9,7 +9,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { SettingsService } from '../settings/settings.service';
 import { localToday } from './cutoff';
 import { PAYMENT_METHODS } from './payment';
-import { SalesService } from './sales.service';
+import { itemInput, pricesOf, SalesService } from './sales.service';
 
 type Tx = Prisma.TransactionClient;
 const money = { maxDecimalPlaces: 2, allowNaN: false, allowInfinity: false } as const;
@@ -19,6 +19,7 @@ class QuoteItemDto {
   @IsInt() @Min(1) @Max(1_000_000) quantity: number;
   @IsOptional() @IsNumber(money) @Min(0) unitPrice?: number;
   @IsOptional() @IsNumber(money) @Min(0) @Max(100) discountPct?: number;
+  @IsOptional() @IsIn(['UNIT', 'PACK']) sellMode?: 'UNIT' | 'PACK';
 }
 class QuoteDto {
   @IsUUID() customerId: string;
@@ -118,7 +119,7 @@ export class QuotesService {
       const q = await tx.quote.create({
         data: { tenantId: ctx.tenantId!, number, customerId: dto.customerId, salespersonId: priced.salespersonId, warehouseId: dto.warehouseId, validUntil, paymentMethod: dto.paymentMethod, notes: dto.notes, createdById: ctx.userId, ...priced.totals },
       });
-      await tx.quoteItem.createMany({ data: priced.rows.map((r) => ({ tenantId: ctx.tenantId!, quoteId: q.id, productId: r.productId, quantity: r.quantity, unitPrice: r.unitPrice, discountPct: r.discountPct, total: r.total })) });
+      await tx.quoteItem.createMany({ data: priced.rows.map((r) => ({ tenantId: ctx.tenantId!, quoteId: q.id, productId: r.productId, quantity: r.quantity, unitPrice: r.unitPrice, discountPct: r.discountPct, total: r.total, sellMode: r.sellMode, packSize: r.packSize, packPrice: r.packPrice })) });
       await this.audit.record(tx, ctx, { action: 'quotes.created', entity: 'quote', entityId: q.id, metadata: { number, total: priced.totals.total } });
       return { id: q.id, number };
     });
@@ -129,10 +130,10 @@ export class QuotesService {
       const q = await this.lock(tx, ctx, id);
       if (q.status !== 'OPEN') throw new ConflictException('Só orçamentos em aberto podem ser editados.');
       const validUntil = dto.validUntil || dto.validDays ? this.validUntil(dto) : q.validUntil;
-      const priced = await this.sales.priceItems(tx, ctx, { customerId: dto.customerId, warehouseId: dto.warehouseId, salespersonId: dto.salespersonId, shipping: dto.shipping, items: dto.items }, { skipDelinquency: true });
+      const priced = await this.sales.priceItems(tx, ctx, { customerId: dto.customerId, warehouseId: dto.warehouseId, salespersonId: dto.salespersonId, shipping: dto.shipping, items: dto.items }, { skipDelinquency: true, allowedPrices: pricesOf(await tx.quoteItem.findMany({ where: { tenantId: ctx.tenantId!, quoteId: id }, select: { productId: true, unitPrice: true, packPrice: true } })) });
       await tx.quoteItem.deleteMany({ where: { tenantId: ctx.tenantId!, quoteId: id } });
       await tx.quote.update({ where: { id }, data: { customerId: dto.customerId, warehouseId: dto.warehouseId, salespersonId: priced.salespersonId, validUntil, paymentMethod: dto.paymentMethod ?? null, notes: dto.notes ?? null, ...priced.totals } });
-      await tx.quoteItem.createMany({ data: priced.rows.map((r) => ({ tenantId: ctx.tenantId!, quoteId: id, productId: r.productId, quantity: r.quantity, unitPrice: r.unitPrice, discountPct: r.discountPct, total: r.total })) });
+      await tx.quoteItem.createMany({ data: priced.rows.map((r) => ({ tenantId: ctx.tenantId!, quoteId: id, productId: r.productId, quantity: r.quantity, unitPrice: r.unitPrice, discountPct: r.discountPct, total: r.total, sellMode: r.sellMode, packSize: r.packSize, packPrice: r.packPrice })) });
       await this.audit.record(tx, ctx, { action: 'quotes.updated', entity: 'quote', entityId: id, metadata: { total: priced.totals.total } });
       return { id };
     });
@@ -159,8 +160,8 @@ export class QuotesService {
       const created = await this.sales.createInTx(tx, ctx, {
         customerId: q.customerId, warehouseId: q.warehouseId, salespersonId: q.salespersonId ?? undefined, shipping: Number(q.shipping), notes: [q.notes, `Orçamento #${q.number}`].filter(Boolean).join(' · '),
         paymentMethod: dto.paymentMethod, paymentTermId: dto.paymentTermId, installments: dto.installments, firstDueDate: dto.firstDueDate, intervalDays: dto.intervalDays, fiscalDocType: dto.fiscalDocType,
-        items: items.map((i) => ({ productId: i.productId, quantity: i.quantity, unitPrice: Number(i.unitPrice), discountPct: Number(i.discountPct) })),
-      });
+        items: items.map((i) => itemInput(i)),
+      }, { trustPrices: true }); // os preços do orçamento já foram aceitos na criação
       let status: string = 'DRAFT'; let reasons: string[] = [];
       if (dto.confirm) { const r = await this.sales.submitInTx(tx, ctx, created.id); status = r.status; reasons = r.reasons; }
       await tx.quote.update({ where: { id }, data: { status: 'CONVERTED', orderId: created.id } });

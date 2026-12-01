@@ -19,7 +19,7 @@ describe('Solicitações operacionais: permissões, crédito, prazos, lotes e im
     const company = (await owner.post('/api/companies').set(H).send({ legalName: 'Operações LTDA' }).expect(201)).body.id;
     const est = (await owner.post('/api/establishments').set(H).send({ companyId: company, name: 'Matriz', kind: 'MATRIZ' }).expect(201)).body.id;
     wh = (await owner.post('/api/warehouses').set(H).send({ establishmentId: est, code: 'CD01', name: 'Matriz' }).expect(201)).body.id;
-    product = (await owner.post('/api/products').set(H).send({ sku: `OPS-${run}`, name: 'Produto', suggestedPrice: 100, costPrice: 1 }).expect(201)).body.id;
+    product = (await owner.post('/api/products').set(H).send({ sku: `OPS-${run}`, name: 'Produto', suggestedPrice: 33.33, costPrice: 1 }).expect(201)).body.id;
     await owner.post('/api/stock/movements').set(H).send({ productId: product, warehouseId: wh, type: 'PURCHASE_ENTRY', quantity: 1000 }).expect(201);
     const role = (await owner.get('/api/roles').expect(200)).body.find((r: any) => r.key === 'salesperson').id;
     await owner.post('/api/users').set(H).send({ name: 'Vendedor', email: `ops-seller-${run}@teste.local`, password: PASSWORD, roleId: role }).expect(201);
@@ -79,7 +79,7 @@ describe('Solicitações operacionais: permissões, crédito, prazos, lotes e im
     const cat = (await owner.post('/api/categories').set(H).send({ name: 'Bomboniere' }).expect(201)).body.id;
     await seller.post('/api/products/bulk').set(H).send({ ids: [product], active: false }).expect(403);
     await owner.post('/api/products/bulk').set(H).send({ ids: [product, '00000000-0000-4000-8000-000000000000'], suggestedPrice: 9 }).expect(400);
-    expect(Number((await owner.get(`/api/products/${product}`).expect(200)).body.suggestedPrice)).toBe(100);
+    expect(Number((await owner.get(`/api/products/${product}`).expect(200)).body.suggestedPrice)).toBe(33.33);
     await owner.post('/api/products/bulk').set(H).send({ ids: [product], categoryId: cat, suggestedPrice: 150, wholesalePrice: 120 }).expect(200);
     expect((await owner.get(`/api/products/${product}`).expect(200)).body.categoryId).toBe(cat);
     await owner.post('/api/products/bulk').set(H).send({ ids: [product], suggestedPrice: -1 }).expect(400);

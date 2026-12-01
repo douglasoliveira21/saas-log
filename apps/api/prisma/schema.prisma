@@ -484,6 +484,8 @@ model Product {
   saleUnit         String      @default("UN") @map("sale_unit")
   purchaseUnit     String      @default("UN") @map("purchase_unit")
   unitConversion   Int         @default(1) @map("unit_conversion")
+  /// Unidades em cada caixa quando a unidade de venda é CX; o preço cadastrado é o da caixa fechada. Nulo = sem venda fracionada.
+  unitsPerBox      Int?        @map("units_per_box")
   netWeightG       Int?        @map("net_weight_g")
   grossWeightG     Int?        @map("gross_weight_g")
   heightMm         Int?        @map("height_mm")
@@ -992,6 +994,10 @@ model SalesOrderItem {
   total         Decimal  @db.Decimal(14, 2)
   costSnapshot  Decimal? @map("cost_snapshot") @db.Decimal(14, 4)
   reservationId String?  @map("reservation_id") @db.Uuid
+  /// UNIT = vendido por unidade; PACK = caixa fechada (quantity continua em unidades = caixas × packSize).
+  sellMode      String   @default("UNIT") @map("sell_mode")
+  packSize      Int?     @map("pack_size")
+  packPrice     Decimal? @map("pack_price") @db.Decimal(14, 2)
 
   order       SalesOrder   @relation(fields: [tenantId, orderId], references: [tenantId, id])
   product     Product      @relation(fields: [tenantId, productId], references: [tenantId, id])
@@ -2241,6 +2247,9 @@ model QuoteItem {
   unitPrice   Decimal @map("unit_price") @db.Decimal(14, 2)
   discountPct Decimal @default(0) @map("discount_pct") @db.Decimal(5, 2)
   total       Decimal @db.Decimal(14, 2)
+  sellMode    String   @default("UNIT") @map("sell_mode")
+  packSize    Int?     @map("pack_size")
+  packPrice   Decimal? @map("pack_price") @db.Decimal(14, 2)
 
   quote   Quote   @relation(fields: [tenantId, quoteId], references: [tenantId, id])
   product Product @relation(fields: [tenantId, productId], references: [tenantId, id])

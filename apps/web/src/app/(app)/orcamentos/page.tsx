@@ -1,10 +1,11 @@
 'use client';
 
-import { FileText, Plus, Printer, Search, Trash2 } from 'lucide-react';
+import { FileText, Lock, Plus, Printer, Search, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { Alert, Dialog, EmptyState, PageHeader, Pager, Skeleton, useUi } from '@/components/ui';
 import { api } from '@/lib/api';
 import { brl, dateBr } from '@/lib/format';
+import { brlNum, isPackProduct, linePrice, tablePrices, type SellMode } from '@/lib/packs';
 import { DUE_SOURCE, PAYMENT_LABEL } from '@/lib/order-flow';
 import type { PaymentTerm } from '@/components/payment-terms';
 import { useDueRule } from '@/components/due-rules';
@@ -15,17 +16,18 @@ interface QuoteRow { id: string; number: number; displayStatus: string; validUnt
 interface QuoteDetail extends QuoteRow {
   expired: boolean; status: string; customerId: string; salespersonId?: string | null; warehouseId: string; paymentMethod: string | null; notes: string | null; subtotal: string; discountTotal: string; shipping: string; lostReason: string | null;
   customer: { id: string; name: string; document: string | null; phone: string | null; email: string | null };
-  items: { id: string; productId: string; quantity: number; unitPrice: string; discountPct: string; total: string; product: { sku: string; name: string; saleUnit: string } }[];
+  items: { id: string; productId: string; quantity: number; unitPrice: string; discountPct: string; total: string; sellMode?: SellMode; packSize?: number | null; packPrice?: string | null; product: { sku: string; name: string; saleUnit: string } }[];
   order: { id: string; number: number; status: string } | null;
 }
-interface Product { id: string; sku: string; name: string; suggestedPrice: string | null }
+interface Product { id: string; sku: string; name: string; suggestedPrice: string | null; wholesalePrice?: string | null; saleUnit?: string | null; unitsPerBox?: number | null }
 interface Customer { id: string; name: string }
 interface Warehouse { id: string; code: string; name: string; active: boolean }
-interface Line { productId: string; quantity: string; unitPrice: string; discountPct: string }
+/** `mode` PACK: quantity = caixas e unitPrice = preço da caixa; UNIT: unidades e preço da unidade. */
+interface Line { productId: string; quantity: string; unitPrice: string; discountPct: string; mode: SellMode }
 
 const STATUS: Record<string, [string, string]> = { OPEN: ['Em aberto', 'info'], CONVERTED: ['Virou pedido', 'ok'], LOST: ['Perdido', 'danger'], EXPIRED: ['Vencido', 'warn'] };
 const num = (v: string) => (v.trim() === '' ? undefined : Number(v.replace(',', '.')));
-const emptyLine = (): Line => ({ productId: '', quantity: '1', unitPrice: '', discountPct: '' });
+const emptyLine = (): Line => ({ productId: '', quantity: '1', unitPrice: '', discountPct: '', mode: 'UNIT' });
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 const PAGE_SIZE = 50;
 
@@ -108,7 +110,7 @@ export default function OrcamentosPage() {
               <div className="meta" style={{ marginBottom: 12 }}><span><b>Cliente:</b> {detail.customer.name}</span><span><b>Válido até:</b> {dateBr(detail.validUntil)}</span>{detail.paymentMethod && <span><b>Pagamento previsto:</b> {PAYMENT_LABEL[detail.paymentMethod]}</span>}</div>
               <div className="table-wrap"><table>
                 <thead><tr><th>Produto</th><th>Qtd.</th><th className="num">Preço</th><th>Desc.</th><th className="num">Total</th></tr></thead>
-                <tbody>{detail.items.map((i) => <tr key={i.id}><td>{i.product.sku} — {i.product.name}</td><td>{i.quantity}</td><td className="num">{brl(i.unitPrice)}</td><td>{Number(i.discountPct)}%</td><td className="num">{brl(i.total)}</td></tr>)}</tbody>
+                <tbody>{detail.items.map((i) => <tr key={i.id}><td>{i.product.sku} — {i.product.name}</td><td>{i.sellMode === 'PACK' && i.packSize ? <>{i.quantity / i.packSize} cx<div className="muted" style={{ fontSize: '0.76rem' }}>{i.quantity} un · cx c/ {i.packSize}</div></> : i.quantity}</td><td className="num">{i.sellMode === 'PACK' && i.packPrice ? <>{brl(i.packPrice)}<div className="muted" style={{ fontSize: '0.76rem' }}>{brl(i.unitPrice)} / un</div></> : brl(i.unitPrice)}</td><td>{Number(i.discountPct)}%</td><td className="num">{brl(i.total)}</td></tr>)}</tbody>
               </table></div>
               <div className="totals-bar" style={{ marginTop: 12 }}><span>Produtos {brl(detail.subtotal)}</span><span>Descontos − {brl(detail.discountTotal)}</span><span>Frete {brl(detail.shipping)}</span><span className="grand">Total {brl(detail.total)}</span></div>
               {detail.notes && <p className="muted">{detail.notes}</p>}
@@ -125,11 +127,12 @@ export default function OrcamentosPage() {
 
 function QuoteForm({ id, products, customers, whs, onClose, onSaved }: { id?: string; products: Product[]; customers: Customer[]; whs: Warehouse[]; onClose: () => void; onSaved: (id: string) => void }) {
   const [meta, setMeta] = useState({ customerId: customers[0]?.id ?? '', warehouseId: whs[0]?.id ?? '', validDays: '7', paymentMethod: '', shipping: '', notes: '' });
+  const { can } = useSession();
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
   const [error, setError] = useState('');
   useEffect(() => {
     if (!id) return;
-    api<QuoteDetail>(`/quotes/${id}`).then((d) => { setMeta({ customerId: d.customerId, warehouseId: d.warehouseId, validDays: '7', paymentMethod: d.paymentMethod ?? '', shipping: String(Number(d.shipping) || ''), notes: d.notes ?? '' }); setLines(d.items.map((i) => ({ productId: i.productId, quantity: String(i.quantity), unitPrice: i.unitPrice, discountPct: String(Number(i.discountPct) || '') }))); }).catch((e) => setError(e.message));
+    api<QuoteDetail>(`/quotes/${id}`).then((d) => { setMeta({ customerId: d.customerId, warehouseId: d.warehouseId, validDays: '7', paymentMethod: d.paymentMethod ?? '', shipping: String(Number(d.shipping) || ''), notes: d.notes ?? '' }); setLines(d.items.map((i): Line => i.sellMode === 'PACK' && i.packSize ? ({ productId: i.productId, quantity: String(i.quantity / i.packSize), unitPrice: i.packPrice ?? i.unitPrice, discountPct: String(Number(i.discountPct) || ''), mode: 'PACK' }) : ({ productId: i.productId, quantity: String(i.quantity), unitPrice: i.unitPrice, discountPct: String(Number(i.discountPct) || ''), mode: 'UNIT' }))); }).catch((e) => setError(e.message));
   }, [id]);
   const set = (i: number, patch: Partial<Line>) => setLines(lines.map((l, k) => (k === i ? { ...l, ...patch } : l)));
   const calc = lines.map((l) => { const g = (Number(l.quantity) || 0) * (num(l.unitPrice) ?? 0); return g * (1 - (num(l.discountPct) ?? 0) / 100); });
@@ -137,7 +140,8 @@ function QuoteForm({ id, products, customers, whs, onClose, onSaved }: { id?: st
 
   async function save() {
     setError('');
-    const items = lines.filter((l) => l.productId).map((l) => ({ productId: l.productId, quantity: Number(l.quantity), unitPrice: num(l.unitPrice), discountPct: num(l.discountPct) }));
+    // quem não pode alterar preço não envia valor: o servidor usa a tabela do cliente (varejo/atacado)
+    const items = lines.filter((l) => l.productId).map((l) => ({ productId: l.productId, quantity: Number(l.quantity), ...(can('sales.price_edit') ? { unitPrice: num(l.unitPrice) } : {}), discountPct: num(l.discountPct), sellMode: l.mode }));
     if (!items.length) { setError('Escolha ao menos um produto.'); return; }
     const body = { customerId: meta.customerId, warehouseId: meta.warehouseId, validDays: Number(meta.validDays) || 7, shipping: num(meta.shipping) ?? 0, notes: meta.notes || undefined, ...(meta.paymentMethod ? { paymentMethod: meta.paymentMethod } : {}), items };
     try { const r = id ? await api<{ id: string }>(`/quotes/${id}`, 'PUT', body) : await api<{ id: string }>('/quotes', 'POST', body); onSaved(r.id); } catch (e) { setError((e as Error).message); }
@@ -157,9 +161,12 @@ function QuoteForm({ id, products, customers, whs, onClose, onSaved }: { id?: st
         <div className="line-grid head" aria-hidden><span>Produto</span><span>Qtd.</span><span>Preço (R$)</span><span>Desc. %</span><span style={{ textAlign: 'right' }}>Total</span><span /></div>
         {lines.map((l, i) => (
           <div className="line-grid" key={i}>
-            <select aria-label="Produto" value={l.productId} onChange={(e) => { const p = products.find((x) => x.id === e.target.value); set(i, { productId: e.target.value, unitPrice: p?.suggestedPrice ?? l.unitPrice }); }}><option value="">Escolha o produto…</option>{products.map((p) => <option key={p.id} value={p.id}>{p.sku} — {p.name}</option>)}</select>
-            <input aria-label="Quantidade" inputMode="numeric" value={l.quantity} onChange={(e) => set(i, { quantity: e.target.value })} />
-            <input aria-label="Preço unitário" inputMode="decimal" placeholder="0,00" value={l.unitPrice} onChange={(e) => set(i, { unitPrice: e.target.value })} />
+            <div style={{ minWidth: 0 }}>
+              <select aria-label="Produto" value={l.productId} onChange={(e) => { const p = products.find((x) => x.id === e.target.value); const mode: SellMode = isPackProduct(p) ? 'PACK' : 'UNIT'; set(i, { productId: e.target.value, mode, unitPrice: linePrice(p, 'RETAIL', mode) || l.unitPrice }); }}><option value="">Escolha o produto…</option>{products.map((p) => <option key={p.id} value={p.id}>{p.sku} — {p.name}</option>)}</select>
+              {(() => { const lp = products.find((x) => x.id === l.productId); if (!lp || !isPackProduct(lp)) return null; const t = tablePrices(lp, 'RETAIL'); return (<div className="pack-opts"><span className="seg" role="group" aria-label="Como vender"><button type="button" aria-pressed={l.mode === 'PACK'} onClick={() => set(i, { mode: 'PACK', unitPrice: linePrice(lp, 'RETAIL', 'PACK') || l.unitPrice })}>Caixa fechada</button><button type="button" aria-pressed={l.mode === 'UNIT'} onClick={() => set(i, { mode: 'UNIT', unitPrice: linePrice(lp, 'RETAIL', 'UNIT') || l.unitPrice })}>Unidade</button></span><span className="pack-info">Caixa c/ {t.per} un: <strong>{t.box !== null ? brlNum(t.box) : '—'}</strong> · Unidade: <strong>{t.unit !== null ? brlNum(t.unit) : '—'}</strong></span></div>); })()}
+            </div>
+            <input aria-label={l.mode === 'PACK' ? 'Quantidade de caixas' : 'Quantidade'} inputMode="numeric" placeholder={l.mode === 'PACK' ? 'cx' : undefined} value={l.quantity} onChange={(e) => set(i, { quantity: e.target.value })} />
+            <span className={`price-cell${can('sales.price_edit') ? '' : ' locked'}`} title={can('sales.price_edit') ? undefined : 'Preço definido pela tabela. Só quem tem permissão de alterar preços (gerente) pode editar.'}>{!can('sales.price_edit') && <Lock size={13} aria-hidden />}<input aria-label={can('sales.price_edit') ? 'Preço unitário' : 'Preço unitário (travado pela tabela)'} inputMode="decimal" placeholder="0,00" value={l.unitPrice} readOnly={!can('sales.price_edit')} tabIndex={can('sales.price_edit') ? undefined : -1} onChange={(e) => set(i, { unitPrice: e.target.value })} /></span>
             <input aria-label="Desconto %" inputMode="decimal" placeholder="0" value={l.discountPct} onChange={(e) => set(i, { discountPct: e.target.value })} />
             <span className="tot">{brl(calc[i])}</span>
             {lines.length > 1 ? <button type="button" className="btn sm" aria-label="Remover item" onClick={() => setLines(lines.filter((_, k) => k !== i))}><Trash2 aria-hidden /></button> : <span />}

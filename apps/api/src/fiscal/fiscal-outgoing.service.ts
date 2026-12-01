@@ -147,7 +147,7 @@ export class FiscalOutgoingService implements OnModuleInit {
           data: g.items.map((x, idx) => {
             const i = order.items[x.index];
             return {
-              tenantId: ctx.tenantId!, documentId: doc.id, line: idx + 1, supplierCode: i.product.sku, gtin: i.product.barcode, description: i.product.name, ncm: i.product.ncm, unit: i.product.saleUnit,
+              tenantId: ctx.tenantId!, documentId: doc.id, line: idx + 1, supplierCode: i.product.sku, gtin: i.product.barcode, description: i.product.name, ncm: i.product.ncm, unit: i.product.unitsPerBox ? 'UN' : i.product.saleUnit,
               quantity: x.quantity.toFixed(4), unitValue: (x.totalCents / 100 / x.quantity).toFixed(6), totalValue: (x.totalCents / 100).toFixed(2), declaredTax: {}, productId: i.productId,
             };
           }),

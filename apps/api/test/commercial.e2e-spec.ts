@@ -92,7 +92,7 @@ describe('Fase 3 — compras, vendas, devoluções e comissões', () => {
   describe('pedido de venda', () => {
     it('calcula totais em centavos, confirma reservando estoque e expede baixando o físico', async () => {
       const p1 = await product(A, { suggestedPrice: 33.33 });
-      const p2 = await product(A);
+      const p2 = await product(A, { suggestedPrice: 50 }); // o vendedor vende pelo preço da tabela (preço travado)
       await stock(A, p1, 10); await stock(A, p2, 10);
       const o = await order(A, A.users.salesperson.agent, [{ productId: p1, quantity: 3 }, { productId: p2, quantity: 2, unitPrice: 50, discountPct: 10 }], { shipping: 5 });
       const draft = (await A.owner.get(`/api/sales/orders/${o.id}`).expect(200)).body;

@@ -21,6 +21,8 @@ class OrderItemDto {
   @IsInt() @Min(1) @Max(1_000_000) quantity: number;
   @IsOptional() @IsNumber(money) @Min(0) unitPrice?: number;
   @IsOptional() @IsNumber(money) @Min(0) @Max(100) discountPct?: number;
+  /** PACK: `quantity` são caixas fechadas e `unitPrice` (se informado) é o preço da caixa. Padrão: UNIT. */
+  @IsOptional() @IsIn(['UNIT', 'PACK']) sellMode?: 'UNIT' | 'PACK';
 }
 class OrderDto {
   @IsOptional() @IsUUID() paymentTermId?: string;

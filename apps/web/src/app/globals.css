@@ -1027,3 +1027,19 @@ html[data-app] .apk-btn{display:none}
   .ps-bar .btn{width:100%;justify-content:center;min-height:44px}
 }
 @media (min-width:1100px){.ps-grid{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}}
+
+/* Preço travado pela tabela (sem a permissão de alterar preços) */
+.price-cell{position:relative;display:block;min-width:0}
+.price-cell input{width:100%}
+.price-cell.locked input{background:var(--surface-2);color:var(--text-2);cursor:not-allowed;padding-left:26px;border-style:dashed}
+.price-cell.locked svg{position:absolute;left:8px;top:50%;transform:translateY(-50%);color:var(--muted);pointer-events:none}
+
+/* Venda por caixa/unidade: preço no card e seletor no item do pedido */
+.ps-price{display:grid;gap:1px}
+.ps-price small{font-weight:500;color:var(--muted);font-size:.74rem}
+.pack-opts{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin-top:6px}
+.seg{display:inline-flex;border:1px solid var(--border-strong,var(--border));border-radius:9px;overflow:hidden}
+.seg button{border:0;background:var(--surface);color:var(--text);padding:6px 12px;font-size:.84rem;cursor:pointer;min-height:34px}
+.seg button+button{border-left:1px solid var(--border-strong,var(--border))}
+.seg button[aria-pressed="true"]{background:var(--brand);color:#fff;font-weight:600}
+.pack-info{font-size:.78rem;color:var(--muted);line-height:1.3}

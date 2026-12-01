@@ -13,7 +13,7 @@ import { Photos } from './photos';
 interface Attr { name: string; value: string }
 interface Product {
   id: string; sku: string; name: string; title: string | null; barcode: string | null; brand: string | null; model: string | null; mpn: string | null; condition: string; warrantyMonths: number | null;
-  categoryId: string | null; saleUnit: string; purchaseUnit: string; unitConversion: number; shortDescription: string | null; description: string | null; attributes: Attr[];
+  categoryId: string | null; saleUnit: string; unitsPerBox: number | null; purchaseUnit: string; unitConversion: number; shortDescription: string | null; description: string | null; attributes: Attr[];
   netWeightG: number | null; grossWeightG: number | null; heightMm: number | null; widthMm: number | null; lengthMm: number | null;
   costPrice: string | null; extraCost: string | null; suggestedPrice: string | null; wholesalePrice: string | null; minPrice: string | null; targetMarginPct: string | null;
   minStock: number; maxStock: number | null; reorderPoint: number | null; leadTimeDays: number | null; locationNote: string | null;
@@ -24,6 +24,7 @@ interface Category { id: string; name: string }
 const SUGGESTED_ATTRS = ['Cor', 'Material', 'Acabamento', 'Tamanho', 'Voltagem', 'Potência', 'Capacidade', 'Peso', 'Largura', 'Altura', 'Comprimento', 'Modelo', 'Garantia', 'Origem', 'Conteúdo da embalagem'];
 const TEXT = ['name', 'title', 'brand', 'model', 'mpn', 'barcode', 'shortDescription', 'description', 'locationNote', 'ncm', 'cest', 'taxGtin', 'taxUnit'] as const;
 const INTS = ['warrantyMonths', 'netWeightG', 'grossWeightG', 'heightMm', 'widthMm', 'lengthMm', 'maxStock', 'reorderPoint', 'leadTimeDays', 'taxOrigin'] as const;
+const UNITS: [string, string][] = [['UN', 'Unidade (UN)'], ['CX', 'Caixa (CX)'], ['PCT', 'Pacote (PCT)'], ['FD', 'Fardo (FD)'], ['DZ', 'Dúzia (DZ)'], ['KIT', 'Kit (KIT)'], ['PAR', 'Par (PAR)'], ['KG', 'Quilo (KG)'], ['G', 'Grama (G)'], ['L', 'Litro (L)'], ['ML', 'Mililitro (ML)'], ['M', 'Metro (M)']];
 const DECS = ['costPrice', 'extraCost', 'suggestedPrice', 'wholesalePrice', 'minPrice', 'targetMarginPct'] as const;
 
 /** Dígito verificador de GTIN/EAN (8, 12, 13 ou 14 dígitos). */
@@ -59,10 +60,15 @@ export default function ProdutoEditorPage() {
   const [dirty, setDirty] = useState(false);
   const [qKey, setQKey] = useState(0);
   const [missing, setMissing] = useState(false);
+  // unidade de venda: padrão UN; ao escolher Caixa (CX) pede quantas unidades vêm em cada caixa
+  const [saleUnit, setSaleUnit] = useState('UN');
+  const [perBox, setPerBox] = useState('');
+  const [retail, setRetail] = useState('');
+  const [wholesale, setWholesale] = useState('');
 
   const load = useCallback(() => {
     if (isNew) return;
-    api<Product>(`/products/${id}`).then((x) => { setP(x); setAttrs(Array.isArray(x.attributes) ? x.attributes : []); setTitle(x.title ?? ''); setBarcode(x.barcode ?? ''); }).catch((e) => { if (e instanceof ApiError && e.status === 404) setMissing(true); else setError(e.message); });
+    api<Product>(`/products/${id}`).then((x) => { setP(x); setSaleUnit(x.saleUnit || 'UN'); setPerBox(x.unitsPerBox ? String(x.unitsPerBox) : ''); setRetail(x.suggestedPrice ?? ''); setWholesale(x.wholesalePrice ?? ''); setAttrs(Array.isArray(x.attributes) ? x.attributes : []); setTitle(x.title ?? ''); setBarcode(x.barcode ?? ''); }).catch((e) => { if (e instanceof ApiError && e.status === 404) setMissing(true); else setError(e.message); });
   }, [id, isNew]);
   useEffect(() => { load(); api<Category[]>('/categories').then(setCats).catch(() => undefined); }, [load]);
   useEffect(() => {
@@ -90,7 +96,13 @@ export default function ProdutoEditorPage() {
     for (const k of INTS) { const v = s(k); if (v) body[k] = Number(v); else if (!isNew) body[k] = null; }
     for (const k of DECS) { const v = s(k).replace(',', '.'); if (v) body[k] = Number(v); else if (!isNew) body[k] = null; }
     for (const k of ['minStock', 'unitConversion']) { const v = s(k); if (v) body[k] = Number(v); }
-    for (const k of ['saleUnit', 'purchaseUnit']) { const v = s(k); if (v) body[k] = v.toUpperCase(); }
+    for (const k of ['purchaseUnit']) { const v = s(k); if (v) body[k] = v.toUpperCase(); }
+    body.saleUnit = (saleUnit || 'UN').toUpperCase();
+    if (body.saleUnit === 'CX') {
+      const n = Number(perBox);
+      if (!Number.isInteger(n) || n < 2) { setError('Informe quantas unidades vêm em cada caixa (mínimo 2).'); setBusy(false); return; }
+      body.unitsPerBox = n;
+    } else if (!isNew || p?.unitsPerBox) body.unitsPerBox = null;
     body.condition = s('condition') || 'NEW';
     if (s('categoryId')) body.categoryId = s('categoryId'); else if (!isNew) body.categoryId = null;
     body.attributes = attrs.map((a) => ({ name: a.name.trim(), value: a.value.trim() })).filter((a) => a.name && a.value);
@@ -148,7 +160,17 @@ export default function ProdutoEditorPage() {
                     {manage && <button type="button" className="btn icon" onClick={newCategory} aria-label="Nova categoria" title="Nova categoria"><Plus /></button>}
                   </div>
                 </Field>
-                <Field id="saleUnit" label="Unidade de venda"><input id="saleUnit" name="saleUnit" defaultValue={p?.saleUnit ?? 'UN'} maxLength={6} /></Field>
+                <Field id="saleUnit" label="Unidade de venda" hint="Padrão: unidade (UN). Escolha Caixa para vender caixa fechada ou unidade solta.">
+                  <select id="saleUnit" value={saleUnit} onChange={(e) => { setSaleUnit(e.target.value); setDirty(true); }} disabled={!manage}>
+                    {[...UNITS, ...(UNITS.some(([c]) => c === saleUnit) ? [] : [[saleUnit, saleUnit] as [string, string]])].map(([c, l]) => <option key={c} value={c}>{l}</option>)}
+                  </select>
+                </Field>
+                {saleUnit === 'CX' && (
+                  <Field id="unitsPerBox" label="Unidades em cada caixa" req hint="O preço de venda abaixo passa a ser o da caixa fechada; o sistema divide pela quantidade para achar o preço de cada unidade.">
+                    <input id="unitsPerBox" inputMode="numeric" value={perBox} onChange={(e) => { setPerBox(e.target.value.replace(/\D/g, '')); setDirty(true); }} placeholder="ex.: 12" disabled={!manage} />
+                    {p && p.saleUnit !== 'CX' && <small className="muted" style={{ display: 'block', marginTop: 4 }}>Atenção: com venda por caixa o estoque passa a ser contado em <strong>unidades</strong>. Se hoje o saldo está em caixas, ajuste-o no Estoque.</small>}
+                  </Field>
+                )}
               </div>
             </Card>
 
@@ -184,8 +206,8 @@ export default function ProdutoEditorPage() {
               <div className="form-grid">
                 <Field id="costPrice" label="Custo (R$)"><input id="costPrice" name="costPrice" inputMode="decimal" defaultValue={v('costPrice')} /></Field>
                 <Field id="extraCost" label="Custos extras (R$)" hint="Embalagem, frete de compra, etc."><input id="extraCost" name="extraCost" inputMode="decimal" defaultValue={v('extraCost')} /></Field>
-                <Field id="suggestedPrice" label="Preço de varejo (R$)" req hint="Tabela padrão das vendas."><input id="suggestedPrice" name="suggestedPrice" inputMode="decimal" defaultValue={v('suggestedPrice')} /></Field>
-                <Field id="wholesalePrice" label="Preço de atacado (R$)" hint="Usado quando a venda é na tabela de atacado. Vazio = vende pelo preço de varejo."><input id="wholesalePrice" name="wholesalePrice" inputMode="decimal" defaultValue={v('wholesalePrice')} /></Field>
+                <Field id="suggestedPrice" label={saleUnit === 'CX' ? 'Preço de varejo da CAIXA fechada (R$)' : 'Preço de varejo (R$)'} req hint={saleUnit === 'CX' ? <PerUnit price={retail} per={perBox} /> : 'Tabela padrão das vendas.'}><input id="suggestedPrice" name="suggestedPrice" inputMode="decimal" defaultValue={v('suggestedPrice')} onChange={(e) => setRetail(e.target.value)} /></Field>
+                <Field id="wholesalePrice" label={saleUnit === 'CX' ? 'Preço de atacado da CAIXA fechada (R$)' : 'Preço de atacado (R$)'} hint={saleUnit === 'CX' && wholesale ? <PerUnit price={wholesale} per={perBox} /> : 'Usado quando a venda é na tabela de atacado. Vazio = vende pelo preço de varejo.'}><input id="wholesalePrice" name="wholesalePrice" inputMode="decimal" defaultValue={v('wholesalePrice')} onChange={(e) => setWholesale(e.target.value)} /></Field>
                 <Field id="minPrice" label="Preço mínimo (R$)" hint="Abaixo disso o sistema bloqueia o envio do preço."><input id="minPrice" name="minPrice" inputMode="decimal" defaultValue={v('minPrice')} /></Field>
                 <Field id="targetMarginPct" label="Margem alvo (%)"><input id="targetMarginPct" name="targetMarginPct" inputMode="decimal" defaultValue={v('targetMarginPct')} /></Field>
               </div>
@@ -245,4 +267,11 @@ export default function ProdutoEditorPage() {
       </div>
     </>
   );
+}
+
+/** Mostra o preço de cada unidade (preço da caixa ÷ unidades por caixa). */
+function PerUnit({ price, per }: { price: string; per: string }) {
+  const p = Number(String(price).replace(',', '.')); const n = Number(per);
+  if (!(p > 0) || !(n >= 2)) return <>Informe o preço da caixa e as unidades por caixa para ver o preço de cada unidade.</>;
+  return <>Caixa de {n} un. por {p.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} → <strong>{(Math.round((p / n) * 100) / 100).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })} por unidade</strong> (preço da caixa ÷ {n}).</>;
 }

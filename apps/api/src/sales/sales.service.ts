@@ -36,7 +36,7 @@ export interface OrderInput extends PaymentInput {
   fiscalDocType?: FiscalDocChoice;
   shipping?: number;
   notes?: string;
-  items: { productId: string; quantity: number; unitPrice?: number; discountPct?: number }[];
+  items: { productId: string; quantity: number; unitPrice?: number; discountPct?: number; sellMode?: 'UNIT' | 'PACK' }[];
 }
 
 const PAYMENT_NAME: Record<string, string> = { CASH: 'dinheiro', PIX: 'pix', DEBIT: 'débito', CREDIT: 'crédito', BOLETO: 'boleto', CHECK: 'cheque', OTHER: 'outra forma' };
@@ -47,6 +47,17 @@ const RETURNABLE: OrderStatus[] = ['SHIPPED', 'DELIVERED', 'CLOSED'];
 /** Valor da linha em centavos: preço × qtd × (1 − desconto), desconto em pontos-base (2 casas). */
 export const lineCents = (unitCents: number, qty: number, discountPct: number) =>
   Math.round((unitCents * qty * (10000 - Math.round(discountPct * 100))) / 10000);
+
+/** Opções de precificação: `trustPrices` = cópia de documento já existente; `allowedPrices` = preços já gravados no documento em edição. */
+export interface PriceOpts { skipDelinquency?: boolean; trustPrices?: boolean; allowedPrices?: Map<string, number[]> }
+export const pricesOf = (items: { productId: string; unitPrice: unknown; packPrice?: unknown }[]): Map<string, number[]> => { const m = new Map<string, number[]>(); for (const i of items) m.set(i.productId, [...(m.get(i.productId) ?? []), Number(i.unitPrice), ...(i.packPrice != null ? [Number(i.packPrice)] : [])]); return m; };
+/** Produto vendido por caixa: unidade CX com unidades por caixa informadas. O preço cadastrado é o da caixa; o da unidade é a caixa dividida. */
+/** Item gravado → item de entrada (caixa fechada volta a ser "N caixas" ao preço da caixa). */
+export const itemInput = (i: { productId: string; quantity: number; unitPrice: unknown; discountPct: unknown; sellMode?: string; packSize?: number | null; packPrice?: unknown }) =>
+  i.sellMode === 'PACK' && i.packSize && i.packPrice != null
+    ? { productId: i.productId, quantity: i.quantity / i.packSize, unitPrice: Number(i.packPrice), discountPct: Number(i.discountPct), sellMode: 'PACK' as const }
+    : { productId: i.productId, quantity: i.quantity, unitPrice: Number(i.unitPrice), discountPct: Number(i.discountPct) };
+export const packOf = (p: { saleUnit: string; unitsPerBox: number | null }): number | null => (p.saleUnit === 'CX' && (p.unitsPerBox ?? 0) >= 2 ? (p.unitsPerBox as number) : null);
 
 @Injectable()
 export class SalesService {
@@ -177,10 +188,10 @@ export class SalesService {
     return this.prisma.withContext(ctx, (tx) => this.createInTx(tx, ctx, dto));
   }
 
-  async createInTx(tx: Tx, ctx: AuthContext, dto: OrderInput) {
+  async createInTx(tx: Tx, ctx: AuthContext, dto: OrderInput, opts: PriceOpts = {}) {
     {
       await assertWithinPlan(tx, ctx.tenantId!, 'ordersPerMonth');
-      const data = await this.prepare(tx, ctx, dto);
+      const data = await this.prepare(tx, ctx, dto, opts);
       const number = await this.settings.nextNumber(tx, ctx, 'sales_order');
       const order = await tx.salesOrder.create({
         data: {
@@ -207,7 +218,7 @@ export class SalesService {
       const o = await this.lock(tx, ctx, id);
       const copy = await this.createInTx(tx, ctx, { customerId: o.customerId, warehouseId: o.warehouseId, salespersonId: o.salespersonId ?? undefined, priceTable: o.priceTable as 'RETAIL' | 'WHOLESALE', channel: o.channel === 'MARKETPLACE' ? 'DIRECT' : o.channel, fiscalDocType: o.fiscalDocType, shipping: Number(o.shipping), notes: o.notes ?? undefined,
         // A condição é escolhida de novo: a anterior pode estar vencida ou sem autorização.
-        items: o.items.map(i => ({ productId: i.productId, quantity: i.quantity, unitPrice: Number(i.unitPrice), discountPct: Number(i.discountPct) })) });
+        items: o.items.map(i => itemInput(i)) }, { trustPrices: true });
       await this.audit.record(tx, ctx, { action: 'sales.duplicated', entity: 'sales_order', entityId: copy.id, metadata: { sourceId: id } });
       return copy;
     });
@@ -227,7 +238,7 @@ export class SalesService {
     return this.prisma.withContext(ctx, async (tx) => {
       const order = await this.lock(tx, ctx, id);
       if (order.status !== 'DRAFT') throw new ConflictException('Somente pedidos em rascunho podem ser editados.');
-      const data = await this.prepare(tx, ctx, dto);
+      const data = await this.prepare(tx, ctx, dto, { allowedPrices: pricesOf(order.items) });
       await tx.salesOrderItem.deleteMany({ where: { orderId: id, tenantId: ctx.tenantId! } });
       await tx.salesOrder.update({
         where: { id },
@@ -262,12 +273,15 @@ export class SalesService {
       }
       const reasons: string[] = [];
       // preço mínimo de todos os produtos do pedido em uma única consulta (evita N+1)
-      const minPrices = new Map((await tx.product.findMany({ where: { id: { in: order.items.map((i) => i.productId) } }, select: { id: true, minPrice: true } })).map((p) => [p.id, p.minPrice]));
+      const minPrices = new Map((await tx.product.findMany({ where: { id: { in: order.items.map((i) => i.productId) } }, select: { id: true, minPrice: true, saleUnit: true, unitsPerBox: true } })).map((p) => [p.id, { min: p.minPrice, per: packOf(p) }]));
       for (const i of order.items) {
         if (Number(i.discountPct) > cfg['sales.maxDiscountPct']) reasons.push(`${i.product.sku}: desconto de ${Number(i.discountPct)}% acima do limite de ${cfg['sales.maxDiscountPct']}%`);
-        const min = minPrices.get(i.productId) ?? null;
-        const net = toCents(i.unitPrice) * (10000 - Math.round(Number(i.discountPct) * 100)) / 10000;
-        if (min && net < toCents(min)) reasons.push(`${i.product.sku}: preço líquido abaixo do mínimo autorizado`);
+        // o preço mínimo cadastrado é o da unidade de venda (a caixa, quando o produto é vendido por caixa)
+        const mp = minPrices.get(i.productId);
+        const packLine = i.sellMode === 'PACK' && i.packPrice != null;
+        const min = mp?.min == null ? null : packLine || !mp.per ? toCents(mp.min) : Math.round(toCents(mp.min) / mp.per);
+        const net = toCents(packLine ? i.packPrice! : i.unitPrice) * (10000 - Math.round(Number(i.discountPct) * 100)) / 10000;
+        if (min && net < min) reasons.push(`${i.product.sku}: preço líquido abaixo do mínimo autorizado`);
       }
       if (order.channel !== 'MARKETPLACE') {
         await lockCreditCustomer(tx, ctx.tenantId!, order.customerId);
@@ -668,9 +682,9 @@ export class SalesService {
 
   /** Valida referências do tenant, calcula preços/descontos/totais em centavos e resolve o vendedor. */
   /** Calcula preços, descontos e totais (usado também pelos orçamentos). */
-  async priceItems(tx: Tx, ctx: AuthContext, dto: OrderInput, opts: { skipDelinquency?: boolean } = {}) { return this.prepare(tx, ctx, dto, opts); }
+  async priceItems(tx: Tx, ctx: AuthContext, dto: OrderInput, opts: PriceOpts = {}) { return this.prepare(tx, ctx, dto, opts); }
 
-  private async prepare(tx: Tx, ctx: AuthContext, dto: OrderInput, opts: { skipDelinquency?: boolean } = {}) {
+  private async prepare(tx: Tx, ctx: AuthContext, dto: OrderInput, opts: PriceOpts = {}) {
     if (dto.channel === 'MARKETPLACE' && ctx.roleKey !== 'system') throw new BadRequestException('Pedidos de marketplace são criados somente pela integração.');
     const [customer, wh] = await Promise.all([
       tx.customer.findFirst({ where: { id: dto.customerId, tenantId: ctx.tenantId!, active: true } }),
@@ -698,15 +712,36 @@ export class SalesService {
     const rows = dto.items.map((i) => {
       const p = byId.get(i.productId);
       if (!p) throw new BadRequestException('Produto inválido, inativo ou não físico.');
-      const tablePrice = priceTable === 'WHOLESALE' && p.wholesalePrice != null ? Number(p.wholesalePrice) : p.suggestedPrice ? Number(p.suggestedPrice) : undefined;
+      // Venda por caixa: o preço cadastrado é o da caixa fechada; o da unidade é a caixa dividida (em centavos).
+      const per = packOf(p);
+      const mode: 'UNIT' | 'PACK' = i.sellMode ?? 'UNIT';
+      if (mode === 'PACK' && per === null) throw new BadRequestException(`${p.sku} não é vendido por caixa: cadastre a unidade de venda "Caixa" e as unidades por caixa, ou venda por unidade.`);
+      const basePrice = priceTable === 'WHOLESALE' && p.wholesalePrice != null ? Number(p.wholesalePrice) : p.suggestedPrice ? Number(p.suggestedPrice) : undefined;
+      const tablePrice = basePrice === undefined ? undefined : per !== null && mode === 'UNIT' ? Math.round((basePrice / per) * 100) / 100 : basePrice;
+      // Preço travado: quem não tem 'sales.price_edit' vende sempre pelo preço da tabela (ou por um preço já gravado no próprio documento
+      // por um gerente). Integrações (contexto de sistema) e cópias internas de documentos já existentes não passam por esta trava.
+      const canEditPrice = ctx.roleKey === 'system' || opts.trustPrices || ctx.permissions.has('sales.price_edit');
+      if (!canEditPrice && i.unitPrice !== undefined) {
+        const same = (a: number, b: number) => Math.abs(a - b) < 0.005;
+        const ok = (tablePrice !== undefined && same(i.unitPrice, tablePrice)) || (opts.allowedPrices?.get(p.id) ?? []).some((v) => same(v, i.unitPrice!));
+        if (!ok) throw new BadRequestException(`O preço de ${p.sku}${mode === 'PACK' ? ' (caixa)' : ''} é definido pela tabela${tablePrice !== undefined ? ` (R$ ${tablePrice.toFixed(2).replace('.', ',')})` : ''} e não pode ser alterado por você. Peça a um gerente para ajustar.`);
+      }
       const price = i.unitPrice ?? tablePrice;
-      if (price === undefined) throw new BadRequestException(`Informe o preço de ${p.sku} (sem preço sugerido).`);
+      if (price === undefined) throw new BadRequestException(canEditPrice ? `Informe o preço de ${p.sku} (sem preço sugerido).` : `${p.sku} está sem preço cadastrado. Peça a um gerente para cadastrar o preço do produto.`);
       const disc = i.discountPct ?? 0;
-      const unitCents = Math.round(price * 100);
-      const total = lineCents(unitCents, i.quantity, disc);
-      subtotal += unitCents * i.quantity;
+      // `quantity` gravada é SEMPRE em unidades (estoque, separação e nota usam unidades); na caixa fechada o total é exato (caixas × preço da caixa).
+      const priceCents = Math.round(price * 100);
+      const packs = mode === 'PACK' ? i.quantity : 0;
+      const units = mode === 'PACK' ? i.quantity * (per as number) : i.quantity;
+      const unitCents = mode === 'PACK' ? Math.round(priceCents / (per as number)) : priceCents;
+      const total = mode === 'PACK' ? lineCents(priceCents, packs, disc) : lineCents(unitCents, units, disc);
+      subtotal += mode === 'PACK' ? priceCents * packs : unitCents * units;
       net += total;
-      return { tenantId: ctx.tenantId!, productId: p.id, quantity: i.quantity, unitPrice: fromCents(unitCents), discountPct: disc, total: fromCents(total), costSnapshot: p.costPrice };
+      const unitCost = p.costPrice != null && per !== null ? Number(p.costPrice) / per : p.costPrice; // o custo cadastrado também é o da caixa
+      return {
+        tenantId: ctx.tenantId!, productId: p.id, quantity: units, unitPrice: fromCents(unitCents), discountPct: disc, total: fromCents(total), costSnapshot: unitCost,
+        sellMode: mode, packSize: mode === 'PACK' ? per : null, packPrice: mode === 'PACK' ? fromCents(priceCents) : null,
+      };
     });
     const shippingCents = Math.round((dto.shipping ?? 0) * 100);
     return {
