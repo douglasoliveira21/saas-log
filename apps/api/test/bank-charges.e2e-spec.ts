@@ -201,6 +201,20 @@ describe('Boleto e Pix pelo Sicoob: emissão, PDF, QR, baixa automática, cancel
     expect(r.config.webhookRegisteredAt).toBeTruthy();
   });
 
+  it('multa: até 10% (aviso em português); para cliente pessoa física o boleto usa no máximo 2%', async () => {
+    const r = await config({ finePct: 12 }).expect(400);
+    expect(JSON.stringify(r.body.message)).toMatch(/Multa: no máximo 10%/);
+    expect(JSON.stringify((await config({ interestMonthPct: 3 }).expect(400)).body.message)).toMatch(/no máximo 1% ao mês/);
+    await config({ finePct: 5 }).expect(200);
+    const pf = (await owner.post('/api/customers').set(H).send({ kind: 'PF', name: 'Pessoa Física', document: '39053344705', zipCode: '30110-000', street: 'Rua', number: '1', district: 'Centro', city: 'BH', state: 'MG' }).expect(201)).body.id;
+    await owner.post(`/api/finance/titles/${await title(pf, 33)}/boleto`).set(H).expect(201);
+    await owner.post(`/api/finance/titles/${await title(customer, 34)}/boleto`).set(H).expect(201);
+    const sent = (v: number) => bank.calls.find((x) => x.method === 'POST' && x.path === '/cobranca/boletos' && x.body.valor === v)!.body;
+    expect(sent(33)).toMatchObject({ tipoMulta: 2, valorMulta: 2 });
+    expect(sent(34)).toMatchObject({ tipoMulta: 2, valorMulta: 5 });
+    await config().expect(200);
+  });
+
   it('sem permissão de financeiro não emite', async () => {
     const roles = Object.fromEntries((await owner.get('/api/roles').expect(200)).body.map((x: any) => [x.key, x.id]));
     const email = `vend-bk-${run}@teste.local`;
