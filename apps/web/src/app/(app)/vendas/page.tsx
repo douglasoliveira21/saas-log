@@ -15,6 +15,7 @@ import { printOrder } from './print';
 import { BoletoActions, DeliveryProofs, printPackage } from './documents';
 import { SicoobAllBoletos, SicoobInstallment, useOrderCharges } from './sicoob';
 import { EmitInvoice } from './fiscal-emit';
+import { ProductField, ProductSearchDialog } from './product-search';
 
 const FISCAL_STATUS: Record<string, string> = { DRAFT: 'Em preparação', PENDING_VALIDATION: 'Com pendências', READY_TO_TRANSMIT: 'Pronta para transmitir', TRANSMITTING: 'Transmitindo', PENDING_CONSULT: 'Aguardando SEFAZ', COMMUNICATION_FAILURE: 'Falha de comunicação', REJECTED: 'Rejeitada', AUTHORIZED: 'Autorizada', CANCELLED: 'Cancelada', DENIED: 'Denegada' };
 import type { PaymentTerm } from '@/components/payment-terms';
@@ -33,7 +34,7 @@ interface Detail extends OrderRow {
   customerId: string; warehouseId: string; fiscalDocType: FiscalChoice; installmentCount: number; firstDueDate: string | null; installmentIntervalDays: number; installments: { id: string; hasBoleto?: boolean; cancelReason?: string | null; installmentNo: number; installmentTotal: number; dueDate: string; amount: string; status: string }[]; notes?: string | null; subtotal: string; discountTotal: string; shipping: string; approvalReason: string | null; cancelReason: string | null; warehouse: { code: string };
   items: { id: string; productId: string; quantity: number; unitPrice: string; discountPct: string; total: string; returnedQty: number; costSnapshot?: string | null; product: { sku: string; name: string } }[];
 }
-interface Product { id: string; sku: string; name: string; suggestedPrice: string | null; wholesalePrice?: string | null }
+interface Product { id: string; sku: string; name: string; suggestedPrice: string | null; wholesalePrice?: string | null; images?: { id: string }[] }
 interface Customer extends Address { id: string; name: string; kind?: string; document?: string | null; priceTable?: string }
 interface Seller { id: string; name: string; active: boolean }
 /** Condição de boleto já gravada no rascunho em edição. */
@@ -191,6 +192,25 @@ export default function VendasPage() {
     setLines(lines.map((l) => { const p = products.find((x) => x.id === l.productId); return p ? { ...l, unitPrice: priceOf(p, table) ?? l.unitPrice } : l; }));
   };
   const setLine = (i: number, patch: Partial<Line>) => setLines(lines.map((l, k) => (k === i ? { ...l, ...patch } : l)));
+  // pop-up de busca de produtos: 'line' troca o produto de uma linha; 'add' acrescenta novas linhas
+  const [picker, setPicker] = useState<{ index: number | null } | null>(null);
+  const emptyLine = (): Line => ({ productId: '', quantity: '1', unitPrice: '', discountPct: '' });
+  function applyPicked(index: number | null, picked: Product[]) {
+    if (!picked.length) return;
+    setProducts((cur) => [...cur, ...picked.filter((p) => !cur.some((x) => x.id === p.id))]);
+    const mk = (p: Product): Line => ({ ...emptyLine(), productId: p.id, unitPrice: priceOf(p, meta.priceTable) ?? '' });
+    setLines((cur) => {
+      const next = [...cur];
+      const rest = [...picked];
+      if (index !== null && next[index]) { const first = rest.shift()!; next[index] = { ...next[index], productId: first.id, unitPrice: priceOf(first, meta.priceTable) ?? next[index].unitPrice }; }
+      // as linhas vazias do fim do pedido são aproveitadas antes de criar novas
+      let at = index !== null ? index + 1 : next.length;
+      if (index === null) { while (next.length && !next[next.length - 1].productId) { next.pop(); } at = next.length; }
+      next.splice(at, 0, ...rest.map(mk));
+      return next.length ? next : [emptyLine()];
+    });
+    setPicker(null);
+  }
 
   async function doReturn(d: Detail) {
     const res = await ui.form({
@@ -294,7 +314,7 @@ export default function VendasPage() {
             <div className="line-grid head" aria-hidden><span>Produto</span><span>Qtd.</span><span>Preço (R$)</span><span>Desc. %</span><span style={{ textAlign: 'right' }}>Total</span><span /></div>
             {lines.map((l, i) => (
               <div className="line-grid" key={i}>
-                <ProductPicker products={products} value={l.productId} onSelect={(p) => { if (p && !products.some((x) => x.id === p.id)) setProducts((current) => [...current, p]); setLine(i, { productId: p?.id ?? '', unitPrice: p ? priceOf(p, meta.priceTable) ?? l.unitPrice : '' }); }} />
+                <ProductField product={products.find((x) => x.id === l.productId)} onOpen={() => setPicker({ index: i })} />
                 <input aria-label="Quantidade" inputMode="numeric" placeholder="Qtd." value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
                 <input aria-label="Preço unitário" inputMode="decimal" placeholder="0,00" value={l.unitPrice} onChange={(e) => setLine(i, { unitPrice: e.target.value })} />
                 <input aria-label="Desconto %" inputMode="decimal" placeholder="0" value={l.discountPct} onChange={(e) => setLine(i, { discountPct: e.target.value })} />
@@ -302,7 +322,7 @@ export default function VendasPage() {
                 {lines.length > 1 ? <button type="button" className="btn sm" aria-label="Remover item" onClick={() => setLines(lines.filter((_, k) => k !== i))}><Trash2 aria-hidden /></button> : <span />}
               </div>
             ))}
-            <button type="button" className="btn sm" onClick={() => setLines([...lines, { productId: '', quantity: '1', unitPrice: '', discountPct: '' }])}><Plus aria-hidden />Adicionar produto</button>
+            <button type="button" className="btn sm" onClick={() => setPicker({ index: null })}><Plus aria-hidden />Adicionar produtos</button>
           </div></div>
           )}
           {step === 2 && (
@@ -517,6 +537,17 @@ export default function VendasPage() {
           </Dialog>
         );
       })()}
+      {picker && (
+        <ProductSearchDialog
+          initial={products}
+          usedIds={new Set(lines.filter((_, k) => k !== picker.index).map((l) => l.productId).filter(Boolean))}
+          priceLabel={meta.priceTable === 'WHOLESALE' ? 'atacado' : 'varejo'}
+          priceOf={(p) => priceOf(p, meta.priceTable)}
+          single={false}
+          onConfirm={(picked) => applyPicked(picker.index, picked)}
+          onClose={() => setPicker(null)}
+        />
+      )}
       {fiscalView && <FiscalPreviewDialog orderId={fiscalView.id} docType={fiscalView.docType} onClose={() => setFiscalView(null)} />}
     </>
   );
@@ -551,28 +582,3 @@ function CustomerPicker({ customers, value, onSelect }: { customers: Customer[];
   </div>;
 }
 
-function ProductPicker({ products, value, onSelect }: { products: Product[]; value: string; onSelect: (product: Product | null) => void }) {
-  const selected = products.find((p) => p.id === value);
-  const [query, setQuery] = useState(selected ? `${selected.sku} — ${selected.name}` : '');
-  const [matches, setMatches] = useState<Product[]>(products.slice(0, 30));
-  const [open, setOpen] = useState(false);
-  useEffect(() => { if (selected && !open) setQuery(`${selected.sku} — ${selected.name}`); }, [selected?.id]);
-  useEffect(() => {
-    const term = query.trim();
-    if (!term) { setMatches(products.slice(0, 30)); return; }
-    const timer = setTimeout(() => {
-      api<{ items: Product[] }>(`/products?search=${encodeURIComponent(term)}&limit=50`).then((r) => setMatches(r.items)).catch(() => setMatches([]));
-    }, 180);
-    return () => clearTimeout(timer);
-  }, [query, products]);
-  function choose(p: Product) { setQuery(`${p.sku} — ${p.name}`); setOpen(false); onSelect(p); }
-  return <div className="product-picker" style={{ position: 'relative' }}>
-    <input aria-label="Produto" value={query} autoComplete="off" placeholder="Buscar SKU ou produto…" onFocus={() => setOpen(true)} onChange={(e) => { setQuery(e.target.value); setOpen(true); if (!e.target.value.trim()) onSelect(null); }} />
-    {open && <>
-      <button type="button" aria-label="Fechar busca de produtos" className="picker-backdrop" onClick={() => setOpen(false)} />
-      <div className="picker-options" role="listbox">
-        {matches.length === 0 ? <div className="picker-empty">Nenhum produto encontrado.</div> : matches.map((p) => <button type="button" role="option" aria-selected={p.id === value} key={p.id} onClick={() => choose(p)}><strong>{p.sku} — {p.name}</strong></button>)}
-      </div>
-    </>}
-  </div>;
-}
