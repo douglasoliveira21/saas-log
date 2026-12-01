@@ -189,6 +189,16 @@ model BankIntegration {
   wallet                 String?
   pixKey                 String?   @map("pix_key")
   webhookRegisteredAt    DateTime? @map("webhook_registered_at")
+  clientNumber           String?   @map("client_number")
+  settlementAccountId    String?   @map("settlement_account_id") @db.Uuid
+  finePct                Decimal   @default(0) @map("fine_pct") @db.Decimal(5, 2)
+  interestMonthPct       Decimal   @default(0) @map("interest_month_pct") @db.Decimal(5, 2)
+  boletoWithPix          Boolean   @default(true) @map("boleto_with_pix")
+  useFiscalCertificate   Boolean   @default(true) @map("use_fiscal_certificate")
+  boletoWebhookId        String?   @map("boleto_webhook_id")
+  pixWebhookAt           DateTime? @map("pix_webhook_at")
+  lastTestAt             DateTime? @map("last_test_at")
+  lastTestResult         String?   @map("last_test_result")
   enabled                Boolean   @default(false)
   createdAt              DateTime  @default(now()) @map("created_at")
   updatedAt              DateTime  @updatedAt @map("updated_at")
@@ -2780,4 +2790,36 @@ model TitleBoletoFile {
 
   @@unique([tenantId, titleId])
   @@map("title_boleto_files")
+}
+
+/// Boleto ou Pix emitido no banco para um título a receber. A baixa do título é automática quando o banco confirma o pagamento.
+model BankCharge {
+  id            String    @id @default(uuid()) @db.Uuid
+  tenantId      String    @map("tenant_id") @db.Uuid
+  titleId       String    @map("title_id") @db.Uuid
+  kind          String // BOLETO | PIX
+  provider      String    @default("SICOOB")
+  environment   String
+  status        String    @default("PENDING") // PENDING | ISSUED | PAID | CANCELLED | FAILED
+  amount        Decimal   @db.Decimal(14, 2)
+  dueDate       DateTime? @map("due_date")
+  ourNumber     String?   @map("our_number")
+  digitableLine String?   @map("digitable_line")
+  barcode       String?
+  txid          String?
+  pixCopyPaste  String?   @map("pix_copy_paste")
+  pdf           Bytes?
+  paidAmount    Decimal?  @map("paid_amount") @db.Decimal(14, 2)
+  paidAt        DateTime? @map("paid_at")
+  settlementId  String?   @map("settlement_id") @db.Uuid
+  error         String?
+  bankStatus    String?   @map("bank_status")
+  lastCheckedAt DateTime? @map("last_checked_at")
+  createdById   String?   @map("created_by_id") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  @@unique([tenantId, id])
+  @@index([tenantId, status, lastCheckedAt])
+  @@map("bank_charges")
 }

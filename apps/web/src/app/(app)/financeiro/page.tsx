@@ -9,6 +9,7 @@ import { useSession } from '@/lib/session';
 import { Delinquency } from './delinquency';
 import { FiscalExport } from './fiscal-export';
 import { BankIntegration } from './bank-integration';
+import { ChargePanel } from './charges';
 
 type Tab = 'pagar' | 'receber' | 'inadimplencia' | 'caixa' | 'dre' | 'contas' | 'banco' | 'marketplaces' | 'exportacao' | 'config_banco';
 
@@ -46,6 +47,7 @@ export default function FinanceiroPage() {
   const [onlyOverdue, setOnlyOverdue] = useState(false);
   const [panel, setPanel] = useState<'novo' | 'conta' | null>(null);
   const [settling, setSettling] = useState<Title | null>(null);
+  const [charging, setCharging] = useState<Title | null>(null);
   const [flow, setFlow] = useState<{ openingBalance: string; overdue: { receivable: string; payable: string }; rows: FlowRow[]; notes: string[] } | null>(null);
   const [range, setRange] = useState({ from: shift(-7), to: shift(30), granularity: 'week' });
   const [dre, setDre] = useState<{ lines: DreLine[]; warnings: string[]; basis: string } | null>(null);
@@ -198,6 +200,7 @@ export default function FinanceiroPage() {
               <div className="row" style={{ marginTop: 12 }}><button className="btn primary">Confirmar</button><button type="button" className="btn" onClick={() => setSettling(null)}>Cancelar</button></div>
             </form>
           )}
+          {charging && <ChargePanel title={charging} canManage={manage} onClose={() => setCharging(null)} onChanged={loadTitles} />}
           <div className="table-wrap"><table>
             <thead><tr><th>Vencimento</th><th>Descrição</th><th>Parcela</th><th>Valor</th><th>Em aberto</th><th>Status</th><th /></tr></thead>
             <tbody>
@@ -210,6 +213,7 @@ export default function FinanceiroPage() {
                   <td><span className={`badge ${t.status === 'PAID' ? 'ok' : t.overdue ? 'warn' : ''}`}>{STATUS[t.status]}</span></td>
                   <td className="row">
                     {manage && (t.status === 'OPEN' || t.status === 'PARTIAL') && <button className="btn sm" onClick={() => setSettling(t)}>{direction === 'PAYABLE' ? 'Pagar' : 'Receber'}</button>}
+                    {direction === 'RECEIVABLE' && (t.status === 'OPEN' || t.status === 'PARTIAL' || t.status === 'PAID') && <button className="btn sm" onClick={() => { setSettling(null); setCharging(t); }} title="Boleto e Pix pelo Sicoob">Cobrar</button>}
                     {can('finance.approve') && direction === 'PAYABLE' && !t.approvedAt && t.status === 'OPEN' && <button className="btn sm" onClick={() => run(() => api(`/finance/titles/${t.id}/approve`, 'POST'), 'Título aprovado.')}>Aprovar</button>}
                     {manage && t.status === 'OPEN' && <button className="btn sm" onClick={async () => { const reason = await ui.prompt({ title: 'Cancelar título', message: 'Somente títulos sem baixa podem ser cancelados.', label: 'Motivo do cancelamento', danger: true, confirmLabel: 'Cancelar título', cancelLabel: 'Voltar' }); if (reason) void run(() => api(`/finance/titles/${t.id}/cancel`, 'POST', { reason }), 'Título cancelado.'); }}>Cancelar</button>}
                   </td>

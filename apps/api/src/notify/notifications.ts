@@ -10,7 +10,7 @@ import { Mailer, noticeMail, type MailAttachment } from './mailer';
 import { waNumber, WhatsappService } from './whatsapp';
 
 type Tx = Prisma.TransactionClient;
-export const NOTIFY_TYPES = ['INVOICE_DUE', 'ORDER_STATUS', 'INVOICE_ISSUED', 'COLLECTION'] as const;
+export const NOTIFY_TYPES = ['INVOICE_DUE', 'ORDER_STATUS', 'INVOICE_ISSUED', 'BOLETO_ISSUED', 'COLLECTION'] as const;
 export type NotifyType = (typeof NOTIFY_TYPES)[number];
 const DAY = 86_400_000;
 
@@ -32,6 +32,11 @@ export const DEFAULT_TEMPLATES: Record<NotifyType, { subject: string; body: stri
     subject: 'Nota fiscal {numero} — {empresa}',
     body: 'Olá, {cliente}! A {empresa} emitiu a nota fiscal {numero} do seu pedido {pedido}, no valor de {valor}. Chave de acesso: {chave}. Para deixar de receber estes avisos, fale com a {empresa}.',
     vars: ['cliente', 'empresa', 'numero', 'pedido', 'valor', 'chave'],
+  },
+  BOLETO_ISSUED: {
+    subject: 'Boleto {empresa} — vencimento {vencimento}',
+    body: 'Olá, {cliente}! Segue o boleto da {empresa} referente a {descricao}, no valor de {valor}, com vencimento em {vencimento}. Linha digitável: {linha}. {pix}Para deixar de receber estes avisos, fale com a {empresa}.',
+    vars: ['cliente', 'empresa', 'descricao', 'valor', 'vencimento', 'linha', 'pix'],
   },
   COLLECTION: {
     subject: 'Pendência em aberto com a {empresa}',
@@ -166,6 +171,23 @@ export class NotificationsService {
     const t = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { name: true } });
     const cents = Math.round(Number(d.totalInvoice ?? o.total) * 100);
     const n = await this.enqueue(tx, tenantId, rule, o.customer, { cliente: o.customer.name, empresa: t.name, numero: d.number ? `${d.number}${d.series != null ? `/${d.series}` : ''}` : '', pedido: `#${o.number}`, valor: brl(cents), chave: d.accessKey ?? '' }, { type: 'FISCAL_DOCUMENT', id: documentId }, `nfe:${documentId}`);
+    return n > 0;
+  }
+
+  /** Boleto emitido no banco: e-mail ao cliente com o PDF em anexo (chamado na mesma transação da emissão). */
+  async onBoletoIssued(tx: Tx, tenantId: string, chargeId: string): Promise<boolean> {
+    const rule = await this.ruleOf(tx, tenantId, 'BOLETO_ISSUED');
+    if (!rule) return false;
+    const c = await tx.bankCharge.findFirst({ where: { id: chargeId, tenantId, kind: 'BOLETO' } });
+    if (!c) return false;
+    const t = await tx.financialTitle.findFirst({ where: { id: c.titleId, tenantId }, select: { description: true, customerId: true } });
+    const cust = t?.customerId ? await tx.customer.findFirst({ where: { id: t.customerId, tenantId }, select: { id: true, name: true, email: true, phone: true, notifyOptOut: true } }) : null;
+    if (!cust || cust.notifyOptOut) return false;
+    const ten = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { name: true } });
+    const n = await this.enqueue(tx, tenantId, rule, cust, {
+      cliente: cust.name, empresa: ten.name, descricao: t!.description, valor: brl(Math.round(Number(c.amount) * 100)), vencimento: c.dueDate ? dateBr(c.dueDate) : '',
+      linha: c.digitableLine ?? '', pix: c.pixCopyPaste ? `Se preferir, pague por Pix (copia e cola): ${c.pixCopyPaste} ` : '',
+    }, { type: 'BANK_CHARGE', id: chargeId }, `boleto:${chargeId}`);
     return n > 0;
   }
 

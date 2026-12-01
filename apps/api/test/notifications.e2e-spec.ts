@@ -32,7 +32,7 @@ describe('Avisos por e-mail e WhatsApp (Evolution API): vencimento, pedido e cob
     return (await owner.post('/api/customers').set(H).send({ kind: 'PJ', name, document: cnpj(), ...(email ? { email } : {}), ...(phone ? { phone } : {}), zipCode: '20000-000', street: 'Rua B', number: '2', district: 'Centro', city: 'Rio de Janeiro', state: 'RJ' }).expect(201)).body.id as string;
   }
   async function newOrder(customerId: string) {
-    const o = (await owner.post('/api/sales/orders').set(H).send({ customerId, warehouseId: wh, items: [{ productId: product, quantity: 1, unitPrice: 50 }] }).expect(201)).body.id as string;
+    const o = (await owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'PIX', customerId, warehouseId: wh, items: [{ productId: product, quantity: 1, unitPrice: 50 }] }).expect(201)).body.id as string;
     await owner.post(`/api/sales/orders/${o}/submit`).set(H).expect(200);
     return o;
   }
@@ -69,7 +69,7 @@ describe('Avisos por e-mail e WhatsApp (Evolution API): vencimento, pedido e cob
 
   it('tudo começa desligado, só quem tem permissão configura e variáveis desconhecidas são recusadas', async () => {
     const r = (await owner.get('/api/notifications/rules').expect(200)).body;
-    expect(r.rules.map((x: any) => [x.type, x.emailEnabled, x.whatsappEnabled])).toEqual([['INVOICE_DUE', false, false], ['ORDER_STATUS', false, false], ['INVOICE_ISSUED', false, false], ['COLLECTION', false, false]]);
+    expect(r.rules.map((x: any) => [x.type, x.emailEnabled, x.whatsappEnabled])).toEqual([['INVOICE_DUE', false, false], ['ORDER_STATUS', false, false], ['INVOICE_ISSUED', false, false], ['BOLETO_ISSUED', false, false], ['COLLECTION', false, false]]);
     expect(r.rules[0].variables).toContain('vencimento');
     await seller.get('/api/notifications/rules').expect(403);
     await seller.put('/api/notifications/rules/ORDER_STATUS').set(H).send({ emailEnabled: true }).expect(403);
