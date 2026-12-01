@@ -204,7 +204,8 @@ describe('Boleto e Pix pelo Sicoob: emissão, PDF, QR, baixa automática, cancel
   it('multa: até 10% (aviso em português); para cliente pessoa física o boleto usa no máximo 2%', async () => {
     const r = await config({ finePct: 12 }).expect(400);
     expect(JSON.stringify(r.body.message)).toMatch(/Multa: no máximo 10%/);
-    expect(JSON.stringify((await config({ interestMonthPct: 3 }).expect(400)).body.message)).toMatch(/no máximo 1% ao mês/);
+    expect(JSON.stringify((await config({ interestMonthPct: 11 }).expect(400)).body.message)).toMatch(/no máximo 10% ao mês/);
+    expect((await config({ interestMonthPct: 3 }).expect(200)).body.interestMonthPct).toBe(3);
     await config({ finePct: 5 }).expect(200);
     const pf = (await owner.post('/api/customers').set(H).send({ kind: 'PF', name: 'Pessoa Física', document: '39053344705', zipCode: '30110-000', street: 'Rua', number: '1', district: 'Centro', city: 'BH', state: 'MG' }).expect(201)).body.id;
     await owner.post(`/api/finance/titles/${await title(pf, 33)}/boleto`).set(H).expect(201);

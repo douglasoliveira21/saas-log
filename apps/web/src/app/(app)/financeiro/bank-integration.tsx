@@ -45,7 +45,7 @@ export function BankIntegration({ canManage }: { canManage: boolean }) {
       };
       const fine = Number(body.finePct); const interest = Number(body.interestMonthPct);
       if (!Number.isFinite(fine) || fine < 0 || fine > 10) throw new Error('Multa: informe de 0 a 10 (%).');
-      if (!Number.isFinite(interest) || interest < 0 || interest > 1) throw new Error('Juros de mora: informe de 0 a 1 (% ao mês).');
+      if (!Number.isFinite(interest) || interest < 0 || interest > 10) throw new Error('Juros de mora: informe de 0 a 10 (% ao mês).');
       if (file) { const bytes = new Uint8Array(await file.arrayBuffer()); let binary = ''; bytes.forEach((b) => { binary += String.fromCharCode(b); }); body.certificateBase64 = btoa(binary); }
       const next = await api<BankConfig>('/finance/bank-integration', 'PUT', body);
       setCfg(next); setOk('Configuração do Sicoob salva com segurança.'); setCertName('');
@@ -79,7 +79,7 @@ export function BankIntegration({ canManage }: { canManage: boolean }) {
         <select id="bk-acc" name="settlementAccountId" defaultValue={cfg.settlementAccountId ?? ''}><option value="">Selecione…</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}</select>
         <small className="muted">Onde o pagamento é lançado na baixa automática.</small></div>
       <div><label htmlFor="bk-fine">Multa após o vencimento (%)</label><input id="bk-fine" name="finePct" inputMode="decimal" defaultValue={cfg.finePct ?? 0} /><small className="muted">Até 10% para empresas (CNPJ). Para pessoa física (CPF) o boleto usa no máximo 2%, como manda a lei.</small></div>
-      <div><label htmlFor="bk-int">Juros de mora (% ao mês)</label><input id="bk-int" name="interestMonthPct" inputMode="decimal" defaultValue={cfg.interestMonthPct ?? 0} /><small className="muted">Até 1% ao mês (limite legal).</small></div>
+      <div><label htmlFor="bk-int">Juros de mora (% ao mês)</label><input id="bk-int" name="interestMonthPct" inputMode="decimal" defaultValue={cfg.interestMonthPct ?? 0} /><small className="muted">Usual: 1% ao mês. Acima disso, veja o aviso.</small>{(cfg.interestMonthPct ?? 0) > 1 && <small style={{ display: 'block', color: 'var(--warn, #b45309)' }}>Atenção: juros acima de 1% ao mês podem ser considerados abusivos e reduzidos na Justiça (Lei da Usura / Código Civil). Recomenda-se prever a taxa no contrato com o cliente.</small>}</div>
       <div><label htmlFor="bk-cert">Certificado A1 (.pfx/.p12) — opcional</label><input id="bk-cert" name="certificate" type="file" accept=".p12,.pfx" onChange={(e) => setCertName(e.target.files?.[0]?.name ?? '')} />
         <small className="muted">{certName || (cfg.hasCertificate ? 'Certificado próprio já enviado.' : 'Sem arquivo aqui, usa o certificado A1 já cadastrado no Fiscal.')}</small></div>
       <div><label htmlFor="bk-pwd">Senha do certificado</label><input id="bk-pwd" name="certificatePassword" type="password" autoComplete="new-password" /></div>
