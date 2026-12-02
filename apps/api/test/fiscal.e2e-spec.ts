@@ -619,10 +619,10 @@ describe('Fase 6 — fiscal: configuração, certificado, XML recebido, motor e 
 
     it('rejeição exige correção e revalidação; reenvio mantém a numeração. Indisponibilidade permite nova tentativa', async () => {
       const c = await prepared('fisQ');
-      provider.transmitBehavior = { kind: 'REJECTED', statusCode: '539', reason: 'Duplicidade de NF-e' };
+      provider.transmitBehavior = { kind: 'REJECTED', statusCode: '280', reason: 'Certificado Transmissor invalido' }; // rejeição comum: o número é mantido (a 539 tem tratamento próprio)
       expect((await tx(c).expect(200)).body.status).toBe('REJECTED');
       const doc = await dbDoc(c);
-      expect(JSON.stringify(doc.issues)).toMatch(/Rejeição 539/);
+      expect(JSON.stringify(doc.issues)).toMatch(/Rejeição 280/);
       await tx(c).expect(409); // corrigir e revalidar primeiro
       expect((await c.t.users.fiscal.post(`/api/fiscal/outgoing/${c.docId}/revalidate`).set(H).expect(200)).body.status).toBe('READY_TO_TRANSMIT');
       provider.transmitBehavior = { kind: 'UNAVAILABLE', reason: 'SEFAZ fora do ar' };

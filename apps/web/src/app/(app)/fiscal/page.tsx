@@ -21,6 +21,7 @@ interface ReadinessItem { key: string; label: string; status: 'OK' | 'PENDING' |
 interface ConfigView {
   establishment: { state: string | null };
   config: { environment: string; status: string; nfeSeries: number; approvedAt: string | null };
+  numbering?: { model: string; series: number; environment: string; last: number }[];
   certificate: Cert | null; readiness: ReadinessItem[]; readyForHomologation: boolean; readyForProduction: boolean; setupQuestions: string[];
 }
 interface Issue { severity: string; code: string; message: string }
@@ -144,6 +145,7 @@ function ConfigTab({ act, can }: TabProps) {
                 {manage && <button className="btn primary">Salvar</button>}
               </div>
             </form>
+            <NumberingBox est={sel} view={view} manage={manage} act={act} reload={reload} />
           </section>
           <section className="card">
             <h2>Certificado digital A1</h2>
@@ -496,5 +498,39 @@ function OutgoingTab({ act, can }: TabProps) {
         </section>
       )}
     </>
+  );
+}
+
+/** Numeração das notas: mostra o último número usado e deixa informar o próximo (para quem já emitiu notas em outro sistema). Só avança. */
+function NumberingBox({ est, view, manage, act, reload }: { est: string; view: { config: { environment: string; nfeSeries: number }; numbering?: { model: string; series: number; environment: string; last: number }[] }; manage: boolean; act: (fn: () => Promise<unknown>, message: string, reload: () => void) => Promise<void>; reload: () => void }) {
+  const ui = useUi();
+  const [model, setModel] = useState<'55' | '65'>('55');
+  const [next, setNext] = useState('');
+  const row = view.numbering?.find((n) => n.model === model);
+  const last = row?.last ?? 0;
+  const prod = view.config.environment === 'PRODUCAO';
+  return (
+    <div style={{ marginTop: 16, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+      <h3 style={{ margin: '0 0 4px', fontSize: '1rem' }}>Numeração das notas</h3>
+      <p className="muted" style={{ margin: '0 0 8px', fontSize: '0.86rem' }}>
+        Série {view.config.nfeSeries} · {prod ? 'produção' : 'homologação'}. Último número usado: <strong>{last || 'nenhum ainda'}</strong> — a próxima nota sai com o número <strong>{last + 1}</strong>.
+      </p>
+      <div className="alert info" style={{ marginBottom: 8 }}>
+        <div><strong>Já emitiu notas em outro sistema?</strong> Descubra o <strong>último número emitido na série {view.config.nfeSeries}</strong> (no sistema antigo ou na consulta da SEFAZ) e informe aqui o número seguinte. Sem isso a SEFAZ pode recusar com <em>“Rejeição 539: duplicidade de NF-e”</em>. O número só pode avançar, nunca voltar.</div>
+      </div>
+      {manage && (
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div><label htmlFor="nn-model">Documento</label><select id="nn-model" value={model} onChange={(e) => setModel(e.target.value as '55' | '65')}><option value="55">NF-e (modelo 55)</option><option value="65">NFC-e (modelo 65)</option></select></div>
+          <div><label htmlFor="nn-next">Próximo número</label><input id="nn-next" type="number" min={last + 1} inputMode="numeric" value={next} onChange={(e) => setNext(e.target.value)} placeholder={String(last + 1)} style={{ width: 160 }} /></div>
+          <button type="button" className="btn" disabled={!next || Number(next) <= last} onClick={async () => {
+            const n = Number(next);
+            if (!Number.isInteger(n) || n < 1) return;
+            if (await ui.confirm({ title: `Definir o próximo número como ${n}?`, message: `A próxima ${model === '55' ? 'NF-e' : 'NFC-e'} da série ${view.config.nfeSeries} (${prod ? 'produção' : 'homologação'}) sairá com o número ${n}. Isso não pode ser desfeito: o número não volta atrás. Confira se ${n - 1} é mesmo o último já emitido.`, confirmLabel: 'Definir número', cancelLabel: 'Cancelar' })) {
+              await act(() => api(`/fiscal/establishments/${est}/numbering`, 'PUT', { model, nextNumber: n }), `Próximo número definido: ${n}.`, () => { setNext(''); reload(); });
+            }
+          }}>Definir próximo número</button>
+        </div>
+      )}
+    </div>
   );
 }

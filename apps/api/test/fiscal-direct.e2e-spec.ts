@@ -228,7 +228,7 @@ describe('Emissão direta na SEFAZ (MG) com servidor de teste: NF-e, NFC-e, canc
       expect((await transmit(A, p.id).expect(200)).body.status).toBe('REJECTED');
       let d = await doc(A, p.id);
       expect(d.authStatusCode).toBe('539');
-      expect(d.issues[0].message).toMatch(/Rejeição 539: Rejeicao: Duplicidade/);
+      expect(d.issues[0].message).toMatch(/Rejeição 539: este número já foi usado.*Rejeicao: Duplicidade/s);
       expect(await xmlOf(p.id)).toBeUndefined();
 
       sefaz.mode = 'denied';
@@ -237,6 +237,30 @@ describe('Emissão direta na SEFAZ (MG) com servidor de teste: NF-e, NFC-e, canc
       d = await doc(A, p2.id);
       expect(d.authStatusCode).toBe('301');
       expect(d.issues[0].message).toMatch(/Denegada/);
+    });
+
+    it('539 (número já usado por outra nota): descarta o número e a retransmissão usa o seguinte; "próximo número" só avança', async () => {
+      sefaz.mode = 'reject';
+      const p = (await prepare(A, await order(A, 'NFE')).expect(200)).body;
+      expect((await transmit(A, p.id).expect(200)).body.status).toBe('REJECTED');
+      const burned = (await admin.fiscalDocument.findUniqueOrThrow({ where: { id: p.id } }));
+      expect(burned.number).toBeNull(); expect(burned.accessKey).toBeNull(); // o número recusado foi solto
+      const cfg0 = (await A.fiscal.get(`/api/fiscal/establishments/${A.est}/config`).expect(200)).body;
+      const last0 = cfg0.numbering.find((n: any) => n.model === '55').last as number;
+      expect(last0).toBeGreaterThan(0);
+      // a empresa já emitiu notas em outro sistema: o último foi o 40, então o próximo é o 41
+      await A.fiscal.put(`/api/fiscal/establishments/${A.est}/numbering`).set(H).send({ model: '55', nextNumber: 41 }).expect(200);
+      // não pode voltar atrás
+      expect((await A.fiscal.put(`/api/fiscal/establishments/${A.est}/numbering`).set(H).send({ model: '55', nextNumber: 5 }).expect(409)).body.message).toMatch(/não pode voltar atrás.*40/);
+      await A.fiscal.put(`/api/fiscal/establishments/${A.est}/numbering`).set(H).send({ model: '55', nextNumber: 0 }).expect(400);
+      sefaz.mode = 'authorize';
+      await A.fiscal.post(`/api/fiscal/outgoing/${p.id}/revalidate`).set(H).expect(200);
+      expect((await transmit(A, p.id).expect(200)).body.status).toBe('AUTHORIZED');
+      const ok = await doc(A, p.id);
+      expect(ok.number).toBe(41);
+      expect(ok.accessKey).toMatch(/^\d{44}$/); expect(ok.accessKey.slice(25, 34)).toBe('000000041');
+      const trail = (await A.owner.get('/api/audit?limit=100').expect(200)).body.items.map((i: any) => i.action);
+      expect(trail).toContain('fiscal.next_number_set');
     });
 
     it('lote recebido (103) é acompanhado pelo recibo até autorizar', async () => {

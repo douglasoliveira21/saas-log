@@ -69,10 +69,34 @@ export class FiscalConfigService {
       const cfg = await this.ensureConfig(tx, ctx, establishmentId);
       const cert = await tx.fiscalCertificate.findFirst({ where: { tenantId: ctx.tenantId!, establishmentId, status: 'ACTIVE' } });
       const readiness = await this.readiness(tx, ctx, est, cfg, cert);
+      // último número usado por modelo na série e no ambiente ATUAIS (a próxima nota sai com o seguinte)
+      const used = await tx.fiscalSeries.findMany({ where: { tenantId: ctx.tenantId!, establishmentId, series: cfg.nfeSeries, environment: cfg.environment } });
+      const numbering = ['55', '65'].map((model) => ({ model, series: cfg.nfeSeries, environment: cfg.environment, last: used.find((u) => u.model === model)?.last ?? 0 }));
       return {
+        numbering,
         establishment: { id: est.id, name: est.name, cnpj: est.cnpj, stateRegistration: est.stateRegistration, cnae: est.cnae, state: est.state, taxRegime: est.company.taxRegime },
         config: cfg, certificate: cert ? meta(cert) : null, ...readiness,
       };
+    });
+  }
+
+  /**
+   * Define o PRÓXIMO número da NF-e/NFC-e na série e no ambiente atuais. Serve para empresas que já emitiram notas por outro sistema:
+   * informe o número seguinte ao último já emitido. Só avança (nunca volta): voltar poderia repetir um número já autorizado.
+   */
+  async setNextNumber(ctx: AuthContext, establishmentId: string, dto: { model: '55' | '65'; nextNumber: number }) {
+    return this.prisma.withContext(ctx, async (tx) => {
+      await this.establishment(tx, ctx, establishmentId);
+      const cfg = await this.ensureConfig(tx, ctx, establishmentId);
+      const current = (await tx.fiscalSeries.findUnique({ where: { tenantId_establishmentId_model_series_environment: { tenantId: ctx.tenantId!, establishmentId, model: dto.model, series: cfg.nfeSeries, environment: cfg.environment } } }))?.last ?? 0;
+      const last = dto.nextNumber - 1;
+      if (last < current) throw new ConflictException(`O número não pode voltar atrás: o último usado nesta série foi ${current}. Informe ${current + 1} ou mais.`);
+      if (last > current) {
+        await tx.$executeRaw`INSERT INTO fiscal_series (tenant_id, establishment_id, model, series, environment, last) VALUES (${ctx.tenantId}::uuid, ${establishmentId}::uuid, ${dto.model}, ${cfg.nfeSeries}, ${cfg.environment}, ${last})
+          ON CONFLICT (tenant_id, establishment_id, model, series, environment) DO UPDATE SET last = EXCLUDED.last WHERE fiscal_series.last <= EXCLUDED.last`;
+      }
+      await this.audit.record(tx, ctx, { action: 'fiscal.next_number_set', entity: 'fiscal_configuration', entityId: cfg.id, metadata: { establishmentId, model: dto.model, series: cfg.nfeSeries, environment: cfg.environment, lastBefore: current, lastAfter: last } });
+      return { model: dto.model, series: cfg.nfeSeries, environment: cfg.environment, last, nextNumber: dto.nextNumber };
     });
   }
 

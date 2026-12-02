@@ -446,7 +446,8 @@ export class FiscalOutgoingService implements OnModuleInit {
   }
 
   private async storeSigned(tx: Tx, ctx: AuthContext, id: string, xml: string) {
-    if (await tx.fiscalXmlFile.findFirst({ where: { tenantId: ctx.tenantId!, documentId: id, kind: 'SIGNED' }, select: { id: true } })) return;
+    const sha = (await import('node:crypto')).createHash('sha256').update(xml).digest('hex');
+    if (await tx.fiscalXmlFile.findFirst({ where: { tenantId: ctx.tenantId!, documentId: id, kind: 'SIGNED', sha256: sha }, select: { id: true } })) return; // uma versão por conteúdo: ao renumerar, o XML novo também é guardado
     await tx.fiscalXmlFile.create({ data: { tenantId: ctx.tenantId!, documentId: id, kind: 'SIGNED', sha256: (await import('node:crypto')).createHash('sha256').update(xml).digest('hex'), content: xml, source: 'assinado antes do envio', createdById: ctx.userId } });
   }
 
@@ -479,9 +480,16 @@ export class FiscalOutgoingService implements OnModuleInit {
           if (r.remote) await this.storeRemote(tx, ctx, id, pc, r.remote, data);
           if (r.xml) await tx.fiscalXmlFile.create({ data: { tenantId: ctx.tenantId!, documentId: id, kind: 'AUTHORIZED', sha256: (await import('node:crypto')).createHash('sha256').update(r.xml).digest('hex'), content: r.xml, createdById: ctx.userId } });
           break;
-        case 'REJECTED':
+        case 'REJECTED': {
           status = 'REJECTED'; data.authStatusCode = r.statusCode; data.issues = [{ severity: 'BLOCKING', code: 'SEFAZ_REJECTION', message: `Rejeição ${r.statusCode}: ${r.reason}` }];
+          // 539 = "Duplicidade de NF-e, com diferença na chave": o número JÁ pertence a outra nota autorizada desta empresa (emitida por outro sistema).
+          // A nota nunca foi autorizada, então é seguro descartar o número: ao conferir e transmitir de novo, o sistema pega o próximo.
+          if (r.statusCode === '539' && this.numberingOf(pc) === 'SYSTEM') {
+            data.number = null; data.accessKey = null; data.issuedAt = null;
+            data.issues = [{ severity: 'BLOCKING', code: 'SEFAZ_NUMBER_IN_USE', message: `Rejeição 539: este número já foi usado por outra NF-e desta empresa (provavelmente emitida em outro sistema). O sistema vai usar o próximo número ao transmitir de novo. Se isso se repetir, informe o próximo número correto em Fiscal → Parâmetros fiscais → Numeração. Detalhe da SEFAZ: ${r.reason}` }];
+          }
           break;
+        }
         case 'TIMEOUT':
           status = 'PENDING_CONSULT';
           break;

@@ -21,6 +21,7 @@ class ConfigDto {
   @IsOptional() @IsInt() @Min(1) @Max(889) nfeSeries?: number;
   @IsOptional() @IsString() @MaxLength(2000) notes?: string;
 }
+class NextNumberDto { @IsIn(['55', '65']) model: '55' | '65'; @IsInt() @Min(1) @Max(999_999_999) nextNumber: number; }
 class ReasonDto { @IsString() @Length(3, 300) reason: string; }
 class CertDto {
   @IsString() @MaxLength(400_000) pfxBase64: string;
@@ -128,6 +129,9 @@ export class FiscalController {
 
   @Get('establishments/:id/config') @RequirePermissions('fiscal.view')
   config(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string) { return this.cfg.getConfig(ctx, id); }
+
+  @Put('establishments/:id/numbering') @RequirePermissions('fiscal.manage')
+  setNextNumber(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: NextNumberDto) { return this.cfg.setNextNumber(ctx, id, dto); }
 
   @Put('establishments/:id/config') @RequirePermissions('fiscal.manage')
   updateConfig(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ConfigDto) { return this.cfg.updateConfig(ctx, id, dto); }
