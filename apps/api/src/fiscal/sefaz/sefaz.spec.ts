@@ -141,6 +141,16 @@ describe('XML da NF-e/NFC-e: casos além do Simples', () => {
     expect(r.errors.some((e) => /NCM/.test(e.message))).toBe(true);
   });
 
+  it('NFC-e de entrega a domicílio (indPres 4) leva o destinatário COM endereço — rejeição 788 — e continua válida no XSD; presencial não leva endereço', async () => {
+    const qr = { url: 'https://portalsped.fazenda.mg.gov.br/portalnfce/sistema/qrcode.xhtml', cscId: '1', csc: 'CSC-DE-TESTE-123456', consultaChaveUrl: 'https://hportalsped.fazenda.mg.gov.br/portalnfce' };
+    const dest = { cpf: '52998224725', name: 'Cliente Entrega', indIEDest: 9 as const, street: 'Rua das Flores', number: '10', district: 'Centro', cMun: '3118601', city: 'Contagem', uf: 'MG', zip: '32000000' };
+    const delivery = sign(buildNfeXml(base({ model: '65', chave: chave('65'), idDest: 1, indFinal: 1, indPres: 4, recipient: dest, qr })), 'infNFeSupl');
+    expect((await validateAgainst('nfe_v4.00.xsd', delivery)).errors).toEqual([]);
+    expect(delivery).toMatch(/<dest><CPF>52998224725<\/CPF><xNome>[^<]*<\/xNome><enderDest><xLgr>Rua das Flores<\/xLgr><nro>10<\/nro><xBairro>Centro<\/xBairro><cMun>3118601<\/cMun>/);
+    const counter = buildNfeXml(base({ model: '65', chave: chave('65'), idDest: 1, indFinal: 1, indPres: 1, recipient: dest, qr }));
+    expect(counter).not.toContain('<enderDest>');
+  });
+
   it('NFC-e: consumidor sem identificação, QR Code 2.00 e assinatura depois do infNFeSupl; válida no XSD', async () => {
     const key = chave('65');
     const input = base({ model: '65', chave: key, idDest: 1, indFinal: 1, indPres: 1, recipient: null, qr: { url: 'https://portalsped.fazenda.mg.gov.br/portalnfce/sistema/qrcode.xhtml', cscId: '1', csc: 'CSC-DE-TESTE-123456', consultaChaveUrl: 'https://hportalsped.fazenda.mg.gov.br/portalnfce' } });

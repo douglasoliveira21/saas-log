@@ -175,7 +175,7 @@ export function buildNfeXml(n: NfeInput): string {
   if (r) {
     const id = r.cnpj ? tag('CNPJ', digits(r.cnpj)) : r.cpf ? tag('CPF', digits(r.cpf)) : '';
     const name = n.environment === 'HOMOLOGACAO' ? HOMOLOG_NAME : txt(r.name, 60);
-    dest = `<dest>${id}${tag('xNome', name)}${!is65 && r.street ? address('enderDest', r, true) : ''}${tag('indIEDest', r.indIEDest)}${r.indIEDest === 1 && r.ie ? tag('IE', digits(r.ie)) : ''}${r.email ? tag('email', txt(r.email, 60)) : ''}</dest>`;
+    dest = `<dest>${id}${tag('xNome', name)}${(!is65 || n.indPres === 4) && r.street ? address('enderDest', r, true) : ''}${tag('indIEDest', r.indIEDest)}${r.indIEDest === 1 && r.ie ? tag('IE', digits(r.ie)) : ''}${r.email ? tag('email', txt(r.email, 60)) : ''}</dest>`;
   }
 
   const pag = `<pag>${n.payments.map((p) => `<detPag>${tag('tPag', p.tPag)}${p.tPag === '99' ? '<xPag>Outros</xPag>' : ''}${tag('vPag', dec(p.vPag))}${['03', '04'].includes(p.tPag) ? '<card><tpIntegra>2</tpIntegra></card>' : ''}</detPag>`).join('')}</pag>`;

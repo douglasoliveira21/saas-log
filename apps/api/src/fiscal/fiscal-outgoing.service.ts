@@ -385,7 +385,8 @@ export class FiscalOutgoingService implements OnModuleInit {
     const cDoc = (cust.document ?? '').replace(/\D/g, '');
     return {
       ref: doc.id, number: doc.number ?? undefined, series: doc.series ?? undefined, accessKey: doc.accessKey ?? undefined, model, environment, issuedAt: doc.issuedAt ?? new Date(),
-      presence: model === '65' ? (channel === 'STORE' ? 'COUNTER' : 'DELIVERY') : channel === 'STORE' ? 'COUNTER' : channel === 'WEB' ? 'INTERNET' : channel === 'PHONE' ? 'PHONE' : 'OTHER',
+      // NFC-e: "entrega a domicílio" (a SEFAZ exige o endereço do cliente no XML) só quando o cliente tem endereço cadastrado; consumidor sem endereço = venda presencial.
+      presence: model === '65' ? (channel === 'STORE' || !(cust.street && cust.city && cust.state) ? 'COUNTER' : 'DELIVERY') : channel === 'STORE' ? 'COUNTER' : channel === 'WEB' ? 'INTERNET' : channel === 'PHONE' ? 'PHONE' : 'OTHER',
       marketplace: channel === 'MARKETPLACE',
       destination: est.state && cust.state && est.state !== cust.state.toUpperCase() ? 2 : 1,
       finalConsumer: cust.kind === 'PF' || model === '65',

@@ -93,7 +93,9 @@ export function buildFocusPayload(doc: OutgoingDocument): Json {
     return {
       natureza_operacao: 'VENDA AO CONSUMIDOR', cnpj_emitente: doc.emitter.cnpj, data_emissao: brtIso(doc.issuedAt), presenca_comprador: PRESENCE_NFCE[doc.presence],
       modalidade_frete: 9, local_destino: 1,
-      ...(rdoc.length === 11 ? { cpf_destinatario: rdoc } : rdoc.length === 14 ? { cnpj_destinatario: rdoc } : {}), ...(r?.name && rdoc ? { nome_destinatario: r.name } : {}),
+      ...(rdoc.length === 11 ? { cpf_destinatario: rdoc } : rdoc.length === 14 ? { cnpj_destinatario: rdoc } : {}), ...(r?.name && (rdoc || doc.presence !== 'COUNTER') ? { nome_destinatario: r.name } : {}),
+      // entrega a domicílio: a SEFAZ exige o endereço do destinatário (rejeição 788)
+      ...(doc.presence !== 'COUNTER' && r ? { logradouro_destinatario: r.street, numero_destinatario: r.number, bairro_destinatario: r.district, municipio_destinatario: r.city, uf_destinatario: r.uf, ...(r.zip ? { cep_destinatario: r.zip } : {}), pais_destinatario: 'Brasil' } : {}),
       ...(doc.additionalInfo ? { informacoes_adicionais_contribuinte: doc.additionalInfo } : {}),
       items: itemsOf(doc), formas_pagamento: payments,
     };
@@ -161,6 +163,11 @@ export class FocusNfeProvider implements FiscalProvider {
     const out: ValidationIssue[] = [];
     const noCode = doc.items.filter((i) => !i.icmsCode).map((i) => i.line);
     if (noCode.length) out.push({ code: 'FOCUS_ICMS_CODE', message: `Item(ns) ${noCode.join(', ')}: a regra tributária não define o CST/CSOSN de ICMS.` });
+    if (doc.model === '65' && doc.presence !== 'COUNTER' && !doc.returnOf?.length) {
+      const a = doc.recipient;
+      const missing = [!a?.name && 'nome', !a?.street && 'rua', !a?.district && 'bairro', !a?.city && 'cidade', !a?.uf && 'UF'].filter(Boolean);
+      if (missing.length) out.push({ code: 'NFCE_DELIVERY_ADDRESS', message: `NFC-e de entrega a domicílio exige o endereço do cliente (faltando: ${missing.join(', ')}). Complete o cadastro do cliente ou, se a venda foi no balcão, escolha o canal "Loja" no pedido.` });
+    }
     if (doc.model === '55') {
       const noPis = doc.items.filter((i) => !i.pisCst || !i.cofinsCst).map((i) => i.line);
       if (noPis.length) out.push({ code: 'FOCUS_PIS_COFINS', message: `Item(ns) ${noPis.join(', ')}: a regra não define o CST de PIS e COFINS (obrigatório na NF-e).` });

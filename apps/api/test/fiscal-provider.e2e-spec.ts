@@ -143,6 +143,16 @@ describe('Emissão fiscal por provedor (Focus NFe simulado): NF-e e NFC-e', () =
     await t.owner.post(`/api/sales/orders/${o}/submit`).set(H).expect(200);
     return o;
   }
+  /** Pedido NFC-e para cliente pessoa física com endereço (entrega a domicílio) — `addr` pode vir incompleto para testar a trava. */
+  const cpfOf = () => { const d = Array.from({ length: 9 }, () => Math.floor(Math.random() * 10)); const dv = (n: number[]) => { const r = (n.reduce((a, x, i) => a + x * (n.length + 1 - i), 0) * 10) % 11; return r === 10 ? 0 : r; }; const a = dv(d); return [...d, a, dv([...d, a])].join(''); };
+  async function deliveryOrder(t: T, addr: object, channel = 'DIRECT', document = cpfOf()) {
+    const customerId = (await t.owner.post('/api/customers').set(H).send({ kind: 'PF', name: `Cliente Entrega ${uid()}`, document, ...addr }).expect(201)).body.id as string;
+    await t.owner.put(`/api/customers/${customerId}/credit-approval`).set(H).send({ approved: true }).expect(200);
+    const p = await product(t);
+    const o = (await t.owner.post('/api/sales/orders').set(H).send({ customerId, warehouseId: t.wh, fiscalDocType: 'NFCE', channel, items: [{ productId: p, quantity: 2, unitPrice: 50 }] }).expect(201)).body.id as string;
+    await t.owner.post(`/api/sales/orders/${o}/submit`).set(H).expect(200);
+    return o;
+  }
   const prepare = (t: T, salesOrderId: string, extra: object = {}) => t.fiscal.post('/api/fiscal/outgoing/prepare').set(H).send({ salesOrderId, ...extra });
   const doc = async (t: T, id: string) => (await t.fiscal.get(`/api/fiscal/outgoing/${id}`).expect(200)).body;
   const transmit = (t: T, id: string) => t.fiscal.post(`/api/fiscal/outgoing/${id}/transmit`).set(H);
@@ -363,6 +373,36 @@ describe('Emissão fiscal por provedor (Focus NFe simulado): NF-e e NFC-e', () =
     });
   });
 
+  describe('NFC-e de entrega a domicílio leva o endereço do cliente (rejeição 788)', () => {
+    const ADDR = { zipCode: '20000-000', street: 'Rua das Flores', number: '10', district: 'Centro', city: 'Rio de Janeiro', state: 'RJ' };
+
+    it('cliente com endereço: presença 4 (entrega) e o endereço vai no cupom', async () => {
+      const p = (await prepare(A, await deliveryOrder(A, ADDR, 'DIRECT', '52998224725'), { paymentMethod: 'PIX' }).expect(200)).body;
+      expect(issues(await doc(A, p.id), 'BLOCKING')).toEqual([]);
+      const before = focus.requests.filter((q) => q.method === 'POST').length;
+      expect((await transmit(A, p.id).expect(200)).body.status).toBe('AUTHORIZED');
+      const sent = focus.requests.filter((q) => q.method === 'POST')[before];
+      expect(sent.body).toMatchObject({ presenca_comprador: 4, cpf_destinatario: '52998224725', logradouro_destinatario: 'Rua das Flores', numero_destinatario: '10', bairro_destinatario: 'Centro', municipio_destinatario: 'Rio de Janeiro', uf_destinatario: 'RJ' });
+    });
+
+    it('endereço incompleto: a nota fica com a pendência explicada (não vai para a SEFAZ para ser recusada)', async () => {
+      const p = (await prepare(A, await deliveryOrder(A, { street: 'Rua das Flores', city: 'Rio de Janeiro', state: 'RJ' }), { paymentMethod: 'PIX' }).expect(200)).body;
+      const d = await doc(A, p.id);
+      expect(issues(d, 'BLOCKING')).toContain('NFCE_DELIVERY_ADDRESS');
+      expect(JSON.stringify(d.issues)).toMatch(/faltando: bairro/);
+      await transmit(A, p.id).expect(409);
+    });
+
+    it('venda de balcão (canal Loja) sai como presencial, mesmo com cliente cadastrado com endereço', async () => {
+      const p = (await prepare(A, await deliveryOrder(A, ADDR, 'STORE'), { paymentMethod: 'PIX' }).expect(200)).body;
+      const before = focus.requests.filter((q) => q.method === 'POST').length;
+      expect((await transmit(A, p.id).expect(200)).body.status).toBe('AUTHORIZED');
+      const sent = focus.requests.filter((q) => q.method === 'POST')[before];
+      expect(sent.body.presenca_comprador).toBe(1);
+      expect(sent.body).not.toHaveProperty('logradouro_destinatario');
+    });
+  });
+
   describe('NFC-e acima do limite do cupom vira vários cupons, todos autorizados', () => {
     it('limite R$ 60 e venda de R$ 100: dois cupons de R$ 50, transmitidos e autorizados; a soma é o valor da venda; a venda mostra cada parte', async () => {
       await A.owner.put('/api/settings').set(H).send({ 'fiscal.nfceMaxValue': 60 }).expect(200);
@@ -401,7 +441,7 @@ describe('Emissão fiscal por provedor (Focus NFe simulado): NF-e e NFC-e', () =
       expect((await transmit(A, p2.id).expect(200)).body.status).toBe('AUTHORIZED');
       const sent = focus.requests.find((q) => q.method === 'POST')!;
       expect(sent.path).toBe('/v2/nfce');
-      expect(sent.body).toMatchObject({ natureza_operacao: 'VENDA AO CONSUMIDOR', cnpj_emitente: EST_CNPJ, presenca_comprador: 4, modalidade_frete: 9, local_destino: 1 });
+      expect(sent.body).toMatchObject({ natureza_operacao: 'VENDA AO CONSUMIDOR', cnpj_emitente: EST_CNPJ, presenca_comprador: 1, modalidade_frete: 9, local_destino: 1 }); // consumidor sem endereço: venda presencial
       expect(sent.body.formas_pagamento).toEqual([{ forma_pagamento: '17', valor_pagamento: 100 }]);
       expect(sent.body.items[0]).toMatchObject({ icms_origem: 0, icms_situacao_tributaria: '102', quantidade_tributavel: 2, unidade_tributavel: 'UN' });
       expect(sent.body.items[0]).not.toHaveProperty('pis_situacao_tributaria'); // não faz parte da NFC-e

@@ -50,7 +50,8 @@ export function toNfeInput(doc: OutgoingDocument, ctx: ProviderCtx): NfeInput {
     model: doc.model, environment: ctx.environment, chave: doc.accessKey, natOp: doc.returnOf?.length ? 'DEVOLUCAO DE VENDA' : is65 ? 'VENDA AO CONSUMIDOR' : 'VENDA DE MERCADORIA', issuedAt: doc.issuedAt,
     idDest: is65 ? 1 : doc.destination, indFinal: is65 || doc.finalConsumer ? 1 : 0, indPres: is65 ? (doc.presence === 'COUNTER' ? 1 : 4) : PRES[doc.presence], cMunFG: e.cMun,
     emitter: { cnpj: e.cnpj, name: e.name, tradeName: e.tradeName, ie: e.ie, crt: e.regime, cnae: e.cnae, street: e.street, number: e.number, district: e.district, cMun: e.cMun, city: e.city, uf: e.uf, zip: e.zip },
-    recipient: r && (rdoc || !is65)
+    // NFC-e de entrega a domicílio (indPres 4) também precisa do destinatário e do endereço dele (rejeição 788)
+    recipient: r && (rdoc || !is65 || doc.presence !== 'COUNTER')
       ? { ...(rdoc.length === 14 ? { cnpj: rdoc } : rdoc.length === 11 ? { cpf: rdoc } : {}), name: r.name ?? '', indIEDest: r.ieIndicator, ie: r.ie, email: r.email, street: r.street ?? undefined, number: r.number ?? undefined, district: r.district ?? undefined, cMun: r.cMun ?? undefined, city: r.city ?? undefined, uf: r.uf ?? undefined, zip: r.zip ?? undefined, phone: r.phone }
       : null,
     items: doc.items.map((i) => ({
@@ -85,6 +86,11 @@ export class SefazDirectProvider implements FiscalProvider {
     try { this.svc(ctx, 'autorizacao'); } catch (e) { out.push({ code: 'SEFAZ_UF', message: (e as Error).message }); return out; }
     if (!doc.emitter.cMun) out.push({ code: 'SEFAZ_CMUN_EMIT', message: `Código IBGE do município do emitente (${doc.emitter.city}/${doc.emitter.uf}) não encontrado: confira o nome da cidade no cadastro do estabelecimento.` });
     if (doc.model === '55' && doc.recipient && !doc.recipient.cMun) out.push({ code: 'SEFAZ_CMUN_DEST', message: `Código IBGE do município do cliente (${doc.recipient.city}/${doc.recipient.uf}) não encontrado: confira a cidade no cadastro do cliente.` });
+    if (doc.model === '65' && doc.presence !== 'COUNTER' && !doc.returnOf?.length) {
+      const a = doc.recipient;
+      const missing = [!a?.name && 'nome', !a?.street && 'rua', !a?.district && 'bairro', !a?.city && 'cidade', !a?.uf && 'UF', !a?.cMun && 'código IBGE do município'].filter(Boolean);
+      if (missing.length) out.push({ code: 'NFCE_DELIVERY_ADDRESS', message: `NFC-e de entrega a domicílio exige o endereço do cliente (faltando: ${missing.join(', ')}). Complete o cadastro do cliente ou, se a venda foi no balcão, escolha o canal "Loja" no pedido.` });
+    }
     if (doc.model === '65') {
       if (!NFCE_QRCODE[ctx.uf as Uf]) out.push({ code: 'SEFAZ_QRCODE', message: `Endereços do QR Code da NFC-e de ${ctx.uf} não verificados.` });
       if (!ctx.csc) out.push({ code: 'SEFAZ_CSC', message: 'CSC da NFC-e não configurado para este ambiente (código e identificador, obtidos no portal da SEFAZ).' });
