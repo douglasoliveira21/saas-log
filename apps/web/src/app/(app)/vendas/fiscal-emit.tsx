@@ -39,7 +39,7 @@ const STEPS = [
 export function EmitInvoice({ order, onDone }: { order: OrderLite; onDone: () => void }) {
   const ui = useUi();
   const [busy, setBusy] = useState('');
-  const [issues, setIssues] = useState<{ blocked: number; total: number; list: Issue[]; firstId: string } | null>(null);
+  const [issues, setIssues] = useState<{ blocked: number; total: number; list: Issue[]; firstId: string; sefaz?: boolean } | null>(null);
   const [env, setEnv] = useState<string | null>(null);
   if (['DRAFT', 'PENDING_APPROVAL', 'CANCELLED'].includes(order.status)) return null;
   const docs = (order.fiscalDocuments ?? []).filter((d) => d.status !== 'CANCELLED');
@@ -78,7 +78,20 @@ export function EmitInvoice({ order, onDone }: { order: OrderLite; onDone: () =>
       } catch (e) { problems.push(`${label}: ${(e as Error).message}`); }
     }
     if (!problems.length) ui.toast.ok(many ? `Os ${authorized} cupons foram autorizados pela SEFAZ.` : `${ready[0].model === '65' ? 'NFC-e' : 'NF-e'} autorizada pela SEFAZ.`);
-    else ui.toast.error(`${authorized} autorizado(s); ${problems.length} com problema → ${problems.join(' • ')}. Toque em "Continuar emissão" para as que faltam.`);
+    else {
+      ui.toast.error(`${authorized} autorizado(s); ${problems.length} com problema. Veja o motivo no quadro abaixo.`);
+      // mostra o motivo oficial da SEFAZ (ou do provedor) de cada documento que não passou
+      const after = await Promise.all(ready.map((d) => load(d.id)));
+      const reasons: Issue[] = []; const seen = new Set<string>();
+      after.forEach((d, k) => {
+        if (d.status === 'AUTHORIZED') return;
+        const msgs = (d.issues ?? []).filter((i) => i.severity === 'BLOCKING').map((i) => i.message);
+        const text = msgs.length ? msgs.join(' ') : `Situação: ${STATUS[d.status] ?? d.status}.`;
+        const key = text.replace(/\d+/g, '#');
+        if (!seen.has(key)) { seen.add(key); reasons.push({ severity: 'BLOCKING', code: 'SEFAZ', message: `${after.length > 1 ? `Cupom ${k + 1}/${after.length}: ` : ''}${text}` }); }
+      });
+      setIssues({ blocked: after.filter((d) => d.status !== 'AUTHORIZED').length, total: after.length, list: reasons, firstId: after[0]?.id ?? '', sefaz: true });
+    }
   }
 
   async function run(fn: () => Promise<void>, key: string) {
@@ -182,8 +195,8 @@ export function EmitInvoice({ order, onDone }: { order: OrderLite; onDone: () =>
         <div className="alert warn fx-issues" role="status">
           <TriangleAlert aria-hidden />
           <div>
-            <strong>Falta pouco: corrija {issues.list.length > 1 ? `estes ${issues.list.length} pontos` : 'este ponto'} e confira de novo.</strong>
-            {issues.total > 1 && <div className="muted" style={{ fontSize: '0.84rem' }}>{issues.blocked} de {issues.total} cupons estão com pendência (em geral é a mesma correção para todos).</div>}
+            <strong>{issues.sefaz ? 'A SEFAZ não autorizou. Motivo informado:' : `Falta pouco: corrija ${issues.list.length > 1 ? `estes ${issues.list.length} pontos` : 'este ponto'} e confira de novo.`}</strong>
+            {issues.total > 1 && <div className="muted" style={{ fontSize: '0.84rem' }}>{issues.blocked} de {issues.total} cupons {issues.sefaz ? 'não foram autorizados' : 'estão com pendência (em geral é a mesma correção para todos)'}.</div>}
             <ul>{(issues.list.length ? issues.list : [{ code: 'x', severity: 'BLOCKING', message: 'Há pendências no documento.' }]).map((i, n) => <li key={n}>{i.message}</li>)}</ul>
             <div className="fx-actions">
               <button className="btn sm primary" disabled={!!busy} onClick={recheck}><RefreshCw aria-hidden />{busy === 'reval' ? 'Conferindo…' : issues.total > 1 ? 'Já corrigi — conferir todos de novo' : 'Já corrigi — conferir de novo'}</button>
