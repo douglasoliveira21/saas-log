@@ -1,5 +1,5 @@
 import { Prisma } from '@prisma/client';
-import { DEFAULT_NFCE_MAX, splitForLimit, SplitError } from '../fiscal/nfce-split';
+import { DEFAULT_NFCE_MAX, hasFractions, splitForLimit, SplitError } from '../fiscal/nfce-split';
 
 type Tx = Prisma.TransactionClient;
 
@@ -61,6 +61,7 @@ export async function buildFiscalPreview(tx: Tx, tenantId: string, orderId: stri
       try {
         const parts = splitForLimit(order.items.map((i, n) => ({ index: n, quantity: i.quantity, totalCents: Math.round(Number(i.total) * 100) })), Math.round(Number(order.shipping) * 100), Math.round(maxValue * 100));
         splitParts = parts.length;
+        if (hasFractions(parts)) add('WARNING', 'NFCE_SPLIT_FRACTION', 'Um item custa mais que o limite do cupom: ele será dividido em frações (por exemplo 0,5 + 0,5) entre os cupons, e a soma continua igual ao valor da venda. Se preferir não fracionar, emita NF-e (sem limite de valor).');
         add('INFO', 'NFCE_SPLIT', `O valor do pedido passa do limite de R$ ${maxValue.toLocaleString('pt-BR', { minimumFractionDigits: 2 })} por cupom: ao preparar, ele será dividido em ${parts.length} cupons NFC-e.`);
       } catch (e) {
         if (!(e instanceof SplitError)) throw e;

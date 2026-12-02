@@ -1,4 +1,4 @@
-import { splitForLimit, SplitError } from './nfce-split';
+import { hasFractions, splitForLimit, SplitError } from './nfce-split';
 
 const sum = (p: { totalCents: number }[]) => p.reduce((s, x) => s + x.totalCents, 0);
 
@@ -42,7 +42,51 @@ describe('divisão da NFC-e pelo limite do cupom', () => {
     expect(r.every((p) => p.totalCents <= 60000)).toBe(true);
   });
 
-  it('uma única unidade acima do limite não tem como dividir', () => {
-    expect(() => splitForLimit([{ index: 1, quantity: 1, totalCents: 1500000 }], 0, 999900)).toThrow(SplitError);
+  describe('uma única unidade acima do limite é fracionada (só o valor se divide)', () => {
+    const qty = (r: ReturnType<typeof splitForLimit>) => r.flatMap((p) => p.items).reduce((s, i) => s + Math.round(i.quantity * 10000), 0) / 10000;
+
+    it('R$ 15.000,00 × 1 com limite de R$ 9.999,00 → 2 cupons; as frações somam 1 unidade e o valor exato', () => {
+      const r = splitForLimit([{ index: 1, quantity: 1, totalCents: 1500000 }], 0, 999900);
+      expect(r).toHaveLength(2);
+      expect(r.every((p) => p.totalCents <= 999900)).toBe(true);
+      expect(sum(r)).toBe(1500000);
+      expect(qty(r)).toBe(1);
+      expect(r[0].items[0].quantity).toBeCloseTo(0.6666, 3); // 9.999 / 15.000
+      expect(hasFractions(r)).toBe(true);
+    });
+
+    it('R$ 3,99 × 1 com limite de R$ 2,00 → 2 cupons que somam R$ 3,99 e 1 unidade', () => {
+      const r = splitForLimit([{ index: 0, quantity: 1, totalCents: 399 }], 0, 200);
+      expect(r.map((p) => p.totalCents)).toEqual([200, 199]);
+      expect(sum(r)).toBe(399); expect(qty(r)).toBe(1);
+    });
+
+    it('limite muito pequeno: muitos cupons, sem sobrar nem faltar centavo nem fração', () => {
+      const r = splitForLimit([{ index: 0, quantity: 1, totalCents: 10001 }], 0, 333);
+      expect(r.length).toBe(31);
+      expect(r.every((p) => p.totalCents <= 333)).toBe(true);
+      expect(sum(r)).toBe(10001); expect(qty(r)).toBe(1);
+      expect(r.every((p) => p.items.every((i) => i.quantity > 0))).toBe(true);
+    });
+
+    it('várias unidades caras: cada uma é fracionada, mas cada item aparece uma vez por cupom', () => {
+      const r = splitForLimit([{ index: 0, quantity: 3, totalCents: 4500000 }], 0, 999900);
+      expect(sum(r)).toBe(4500000); expect(qty(r)).toBe(3);
+      expect(r.every((p) => p.totalCents <= 999900)).toBe(true);
+      expect(r.every((p) => new Set(p.items.map((i) => i.index)).size === p.items.length)).toBe(true);
+    });
+
+    it('mistura: unidades inteiras e uma unidade cara no mesmo pedido', () => {
+      const r = splitForLimit([{ index: 0, quantity: 5, totalCents: 5000 }, { index: 1, quantity: 1, totalCents: 2500000 }], 0, 999900);
+      expect(sum(r)).toBe(2505000);
+      expect(r.every((p) => p.totalCents <= 999900)).toBe(true);
+      const item0 = r.flatMap((p) => p.items).filter((i) => i.index === 0).reduce((s, i) => s + i.quantity, 0);
+      expect(item0).toBe(5);
+    });
+
+    it('sem unidade cara não há fração; o frete que já enche o cupom continua recusado', () => {
+      expect(hasFractions(splitForLimit([{ index: 1, quantity: 40000, totalCents: 40000000 }], 0, 999900))).toBe(false);
+      expect(() => splitForLimit([{ index: 0, quantity: 1, totalCents: 1000 }], 999900, 999900)).toThrow(SplitError);
+    });
   });
 });

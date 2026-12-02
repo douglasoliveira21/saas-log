@@ -104,11 +104,16 @@ describe('NFC-e dividida pelo limite de valor do cupom', () => {
     for (const d of docs) expect(Number(d.totalInvoice)).toBeLessThanOrEqual(9999);
   });
 
-  it('uma unidade acima do limite não pode ser dividida: recusa e não cria nada', async () => {
+  it('uma unidade acima do limite é fracionada: R$ 15.000,00 × 1 vira 2 cupons que somam o valor e 1 unidade', async () => {
     const o = await confirmedOrder(1, 15000);
-    const res = await owner.post('/api/fiscal/outgoing/prepare').set(H).send({ salesOrderId: o }).expect(409);
-    expect(JSON.stringify(res.body)).toMatch(/dividir/);
-    expect(await docsOf(o)).toHaveLength(0);
+    const r = (await owner.post('/api/fiscal/outgoing/prepare').set(H).send({ salesOrderId: o }).expect(200)).body;
+    expect(r.ids).toHaveLength(2);
+    const docs = await docsOf(o);
+    const items = await admin.fiscalDocumentItem.findMany({ where: { documentId: { in: docs.map((d: any) => d.id) } } });
+    expect(docs.every((d: any) => Number(d.totalInvoice) <= 9999)).toBe(true);
+    expect(docs.reduce((s: number, d: any) => s + Number(d.totalInvoice), 0)).toBeCloseTo(15000, 2);
+    expect(items.reduce((s, i) => s + Number(i.quantity), 0)).toBeCloseTo(1, 4);
+    expect(items.every((i) => Math.abs(Number(i.quantity) * Number(i.unitValue) - Number(i.totalValue)) < 0.011)).toBe(true); // quantidade × valor unitário fecha com o total do item
   });
 
   it('com o limite alterado para R$ 20.000,00 o mesmo tipo de pedido cabe em um cupom; com 0 não divide', async () => {
