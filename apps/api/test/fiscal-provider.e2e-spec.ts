@@ -363,6 +363,28 @@ describe('Emissão fiscal por provedor (Focus NFe simulado): NF-e e NFC-e', () =
     });
   });
 
+  describe('NFC-e acima do limite do cupom vira vários cupons, todos autorizados', () => {
+    it('limite R$ 60 e venda de R$ 100: dois cupons de R$ 50, transmitidos e autorizados; a soma é o valor da venda; a venda mostra cada parte', async () => {
+      await A.owner.put('/api/settings').set(H).send({ 'fiscal.nfceMaxValue': 60 }).expect(200);
+      try {
+        const o = await order(A, 'NFCE');
+        const p = (await prepare(A, o, { paymentMethod: 'PIX' }).expect(200)).body;
+        expect(p.ids).toHaveLength(2); expect(p.parts).toBe(2);
+        // preparar de novo devolve as MESMAS partes (a tela usa isso para "continuar emissão")
+        const again = (await prepare(A, o, { paymentMethod: 'PIX' }).expect(200)).body;
+        expect(again).toMatchObject({ existing: true, parts: 2 }); expect(again.ids).toEqual(p.ids);
+        const before = focus.requests.filter((q) => q.method === 'POST').length;
+        for (const id of p.ids) expect((await transmit(A, id).expect(200)).body.status).toBe('AUTHORIZED');
+        expect(focus.requests.filter((q) => q.method === 'POST').length).toBe(before + 2); // um envio por cupom, nenhum a mais
+        const detail = (await A.owner.get(`/api/sales/orders/${o}`).expect(200)).body;
+        const parts = detail.fiscalDocuments.filter((d: any) => d.status === 'AUTHORIZED');
+        expect(parts.map((d: any) => [d.splitIndex, d.splitTotal])).toEqual([[1, 2], [2, 2]]);
+        expect(parts.reduce((sum: number, d: any) => sum + Number(d.totalInvoice), 0)).toBe(Number(detail.total));
+        expect(new Set(parts.map((d: any) => d.number)).size).toBe(2); // números diferentes
+      } finally { await A.owner.put('/api/settings').set(H).send({ 'fiscal.nfceMaxValue': 9999 }).expect(200); }
+    });
+  });
+
   describe('NFC-e (modelo 65)', () => {
     it('exige a forma de pagamento; consumidor sem cadastro é aceito; emissão síncrona devolve QR Code e consulta', async () => {
       const o = await order(A, 'NFCE');

@@ -31,7 +31,7 @@ interface Detail extends OrderRow {
   salesperson: { id: string; name: string } | null;
   confirmedAt?: string | null; pickingStartedAt?: string | null; packedAt?: string | null; shippedAt?: string | null; deliveredAt?: string | null; fulfillmentNote?: string | null;
   fulfillment?: { pickingBy: string | null; packedBy: string | null };
-  fiscalDocuments?: { id: string; model: string; number: number | null; series: number | null; status: string; accessKey: string | null; environment: string }[];
+  fiscalDocuments?: { id: string; model: string; number: number | null; series: number | null; status: string; accessKey: string | null; environment: string; splitIndex?: number | null; splitTotal?: number | null; totalInvoice?: string | null }[];
   customerId: string; warehouseId: string; fiscalDocType: FiscalChoice; installmentCount: number; firstDueDate: string | null; installmentIntervalDays: number; installments: { id: string; hasBoleto?: boolean; cancelReason?: string | null; installmentNo: number; installmentTotal: number; dueDate: string; amount: string; status: string }[]; notes?: string | null; subtotal: string; discountTotal: string; shipping: string; approvalReason: string | null; cancelReason: string | null; warehouse: { code: string };
   items: { id: string; productId: string; quantity: number; unitPrice: string; discountPct: string; total: string; returnedQty: number; costSnapshot?: string | null; sellMode?: SellMode; packSize?: number | null; packPrice?: string | null; product: { sku: string; name: string; saleUnit?: string | null } }[];
 }
@@ -515,7 +515,7 @@ export default function VendasPage() {
                 <h3 style={{ margin: '0 0 6px', fontSize: '0.98rem' }}>Notas fiscais desta venda</h3>
                 {detail.fiscalDocuments!.map((n) => (
                   <div className="row" key={n.id} style={{ justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
-                    <span><strong>{n.model === '65' ? 'NFC-e' : 'NF-e'} {n.number ?? '—'}/{n.series ?? '—'}</strong> <span className={`badge ${n.status === 'AUTHORIZED' ? 'ok' : 'warn'}`}>{FISCAL_STATUS[n.status] ?? n.status}</span>{n.environment === 'HOMOLOGACAO' && <span className="badge" style={{ marginLeft: 4 }}>homologação</span>}</span>
+                    <span><strong>{n.model === '65' ? 'NFC-e' : 'NF-e'} {n.number ?? '—'}/{n.series ?? '—'}</strong>{n.splitTotal && n.splitTotal > 1 ? <span className="muted"> · cupom {n.splitIndex}/{n.splitTotal}{n.totalInvoice ? ` · ${brl(n.totalInvoice)}` : ''}</span> : null} <span className={`badge ${n.status === 'AUTHORIZED' ? 'ok' : 'warn'}`}>{FISCAL_STATUS[n.status] ?? n.status}</span>{n.environment === 'HOMOLOGACAO' && <span className="badge" style={{ marginLeft: 4 }}>homologação</span>}</span>
                     {n.status === 'AUTHORIZED' && <span className="row"><a className="btn sm" href={`/api/sales/orders/${detail.id}/documents/${n.id}/file?kind=danfe`} target="_blank" rel="noreferrer"><FileText aria-hidden />{n.model === '65' ? 'Cupom (DANFCe)' : 'DANFE'}</a><a className="btn sm" href={`/api/sales/orders/${detail.id}/documents/${n.id}/file?kind=xml`}>XML</a></span>}
                   </div>
                 ))}

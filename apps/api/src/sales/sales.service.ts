@@ -122,7 +122,7 @@ export class SalesService {
       });
       if (!order) throw new NotFoundException('Pedido não encontrado.');
       const titles = await tx.financialTitle.findMany({ where: { tenantId: ctx.tenantId!, origin: 'SALES_ORDER', originRef: { startsWith: `${id}:` } }, orderBy: { installmentNo: 'asc' }, select: { id: true, installmentNo: true, installmentTotal: true, dueDate: true, amount: true, status: true, cancelReason: true } });
-      const fiscalDocuments = await tx.fiscalDocument.findMany({ where: { tenantId: ctx.tenantId!, salesOrderId: id, direction: 'EXIT' }, orderBy: { createdAt: 'asc' }, select: { id: true, model: true, number: true, series: true, status: true, accessKey: true, environment: true, authProtocol: true, purpose: true } });
+      const fiscalDocuments = await tx.fiscalDocument.findMany({ where: { tenantId: ctx.tenantId!, salesOrderId: id, direction: 'EXIT' }, orderBy: [{ splitIndex: 'asc' }, { createdAt: 'asc' }], select: { id: true, model: true, number: true, series: true, status: true, accessKey: true, environment: true, authProtocol: true, purpose: true, splitIndex: true, splitTotal: true, totalInvoice: true } });
       const uids = [order.pickingById, order.packedById].filter((x): x is string => !!x);
       const unames = uids.length ? new Map((await tx.user.findMany({ where: { id: { in: uids } }, select: { id: true, name: true } })).map((u) => [u.id, u.name])) : new Map<string, string>();
       const fulfillment = { pickingBy: order.pickingById ? unames.get(order.pickingById) ?? null : null, packedBy: order.packedById ? unames.get(order.packedById) ?? null : null };
