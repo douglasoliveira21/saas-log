@@ -97,7 +97,7 @@ function CompanyForm({ item, manage, onSaved, onError }: { item: Item; manage: b
         {manage && item.originUf && (
           <div style={{ marginBottom: 12 }}>
             <button type="button" className="btn" onClick={() => { setIcms(fillAllStates(icms, item.originUf!, ['SIMPLES_NACIONAL', 'MEI'].includes(item.company.taxRegime ?? regime))); setFilled(filled + 1); }}>Preencher todos os estados</button>
-            {filled > 0 && <Alert kind="info">Estados preenchidos a partir de {item.originUf}, mas <strong>ainda não salvos</strong>. São alíquotas gerais de referência: confira com o contador (cigarro, bebida e outros produtos costumam ter alíquota e FCP próprios) e clique em “Salvar impostos”.</Alert>}
+            {filled > 0 && <Alert kind="info">Estados preenchidos a partir de {item.originUf}, mas <strong>ainda não salvos</strong>. São alíquotas de referência, e o FCP em muitos estados só vale para alguns produtos: confira com o contador (cigarro, bebida e outros produtos costumam ter alíquota e FCP próprios) e clique em “Salvar impostos”.</Alert>}
           </div>
         )}
         {icms.map((r, i) => (
