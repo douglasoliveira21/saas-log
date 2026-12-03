@@ -5,7 +5,8 @@
  *   ... scripts/alkord-products.ts --apply              (grava cadastro e preços)
  *   ... scripts/alkord-products.ts --apply --stock      (também iguala o estoque ao do Alkord)
  *
- * Regras: casa pelo SKU ALKORD-<código> (ou pelo código de barras); nunca apaga um campo preenchido porque veio vazio;
+ * Regras: reconhece o produto já cadastrado por (1) SKU ALKORD-<código>, (2) código de barras, (3) nome igual (sem acento/maiúsculas),
+ * (4) SKU igual ao código do Alkord quando o nome também parece o mesmo. Código igual com nome diferente NÃO é gravado: é listado. Nunca apaga um campo preenchido porque veio vazio;
  * não altera unidade de venda/unidades por caixa; produto vendido por caixa mantém o preço atual (o do Alkord é por unidade).
  * Variáveis opcionais: MIGRATION_TENANT (padrão GEBER), MIGRATION_WAREHOUSE (padrão CD01).
  */
@@ -67,6 +68,27 @@ function fieldsOf(row: Row) {
 
 const stockOf = (row: Row) => Math.max(0, Math.round((row.ESTOQUES ?? []).filter((x: Row) => Number(x.LOCALIZACAO) === 0).reduce((n: number, x: Row) => n + Number(x.QUANTIDADE_ATUAL || 0), 0)));
 
+/** Nome comparável: sem acentos, maiúsculas e sem pontuação/espaços repetidos. */
+const norm = (v: unknown) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]+/g, ' ').trim();
+/** Os nomes parecem o mesmo produto? (metade ou mais das palavras em comum) */
+const similar = (a: string, b: string) => { const x = new Set(norm(a).split(' ')); const y = new Set(norm(b).split(' ')); const common = [...x].filter((w) => y.has(w)).length; return common / Math.max(x.size, y.size) >= 0.5; };
+
+interface Existing { id: string; sku: string; name: string; barcode: string | null }
+
+/** Acha o produto já cadastrado. `conflict` = código igual mas nome diferente (não dá para saber se é o mesmo). */
+export function matchProduct(code: number, name: string, barcode: string | undefined, list: Existing[], taken: Set<string>): { product?: Existing; by?: string; conflict?: Existing } {
+  const free = list.filter((p) => !taken.has(p.id));
+  const bySku = free.find((p) => p.sku.toUpperCase() === `ALKORD-${code}`);
+  if (bySku) return { product: bySku, by: 'sku ALKORD' };
+  const byBarcode = barcode ? free.find((p) => p.barcode === barcode) : undefined;
+  if (byBarcode) return { product: byBarcode, by: 'código de barras' };
+  const sameName = free.filter((p) => norm(p.name) === norm(name));
+  if (sameName.length === 1) return { product: sameName[0], by: 'nome igual' };
+  const byCode = free.find((p) => /^\d+$/.test(p.sku.trim()) && Number(p.sku) === code);
+  if (byCode) return similar(byCode.name, name) ? { product: byCode, by: 'código + nome parecido' } : { conflict: byCode };
+  return {};
+}
+
 async function main() {
   if (!key || !secret) throw new Error('Defina ALKORD_APP_KEY e ALKORD_APP_SECRET no ambiente (não grave as chaves em arquivos).');
   const direct = new PrismaClient({ datasources: { db: { url: process.env.DIRECT_URL ?? process.env.DATABASE_URL } } });
@@ -85,18 +107,26 @@ async function main() {
   const ctx = { tenantId: tenant.id, userId: owner.userId };
   const run = randomUUID().slice(0, 8);
   const result = { created: 0, updated: 0, unchanged: 0, stockAdjusted: 0, boxPriceKept: 0, errors: [] as string[] };
+  const matchedBy: Record<string, number> = {};
+  const conflicts: string[] = [];
+  const createdSamples: string[] = [];
+  const taken = new Set<string>(); // cada produto do sistema casa com um só do Alkord
   const priceChanges: string[] = [];
 
+  let existingProducts: Existing[] = [];
   try {
+    existingProducts = await db.withContext(ctx, (tx) => tx.product.findMany({ where: { tenantId: tenant.id }, select: { id: true, sku: true, name: true, barcode: true } }));
     for (const row of source) {
       const code = Number(row.CODIGO);
       const data = fieldsOf(row);
       if (!code || !data.name) continue;
+      const match = matchProduct(code, String(data.name), data.barcode as string | undefined, existingProducts, taken);
+      if (match.conflict) { conflicts.push(`Alkord ${code} "${data.name}" × sistema ${match.conflict.sku} "${match.conflict.name}"`); continue; }
+      if (match.product) { taken.add(match.product.id); matchedBy[match.by!] = (matchedBy[match.by!] ?? 0) + 1; } else if (createdSamples.length < 15) createdSamples.push(`${code} ${data.name}`);
       try {
         await db.withContext(ctx, async (tx) => {
           const sku = `ALKORD-${code}`;
-          const current = (await tx.product.findUnique({ where: { tenantId_sku: { tenantId: tenant.id, sku } } }))
-            ?? (data.barcode ? await tx.product.findFirst({ where: { tenantId: tenant.id, barcode: data.barcode } }) : null);
+          const current = match.product ? await tx.product.findUnique({ where: { id: match.product.id } }) : null;
 
           const categoryName = text(row.CATEGORIA?.NOME);
           if (categoryName) {
@@ -140,6 +170,8 @@ async function main() {
     await db.$disconnect();
   }
 
+  const untouched = existingProducts.filter((p) => !taken.has(p.id));
+  console.log(JSON.stringify({ produtosJaNoSistema: existingProducts.length, casadosPor: matchedBy, conflitos: conflicts.length, exemplosDeConflito: conflicts.slice(0, 15), exemplosQueSeriamCriados: createdSamples, noSistemaSemCorrespondencia: untouched.length, exemplosSemCorrespondencia: untouched.slice(0, 15).map((p) => `${p.sku} ${p.name}`) }, null, 2));
   console.log(JSON.stringify({ modo: apply ? 'GRAVADO' : 'SIMULAÇÃO (nada foi gravado; use --apply)', empresa: tenant.name, produtosNoAlkord: source.length, estoque: withStock ? 'sincronizado' : 'não alterado', ...result, errors: result.errors.slice(0, 20), totalErros: result.errors.length, mudancasDePreco: priceChanges.length, exemplosDePreco: priceChanges.slice(0, 30) }, null, 2));
 }
 
