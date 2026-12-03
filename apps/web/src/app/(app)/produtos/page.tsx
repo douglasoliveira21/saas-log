@@ -1,6 +1,7 @@
 'use client';
 
-import { Search, Plus, Pencil, ImageOff, FileText } from 'lucide-react';
+import { Search, Plus, Pencil, ImageOff, FileText, ImageUp } from 'lucide-react';
+import { BulkPhotos } from './bulk-photos';
 import Link from 'next/link';
 import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from 'react';
 import { api, ApiError } from '@/lib/api';
@@ -30,6 +31,7 @@ export default function ProdutosPage() {
   const [search, setSearch] = useState('');
   const [fiscal, setFiscal] = useState(false);
   const [error, setError] = useState('');
+  const [bulkPhotos, setBulkPhotos] = useState(false);
   const [ok, setOk] = useState('');
   const [panel, setPanel] = useState<'import' | null>(null);
   const [csv, setCsv] = useState('');
@@ -126,10 +128,11 @@ export default function ProdutosPage() {
     <>
       <PageHeader title="Produtos e catálogo" description={<>Cadastro mestre por SKU. Dados fiscais nunca são preenchidos automaticamente: produto sem NCM aparece como pendente.</>} actions={<>
           <button type="button" className="btn" disabled={catalogBusy} onClick={generateCatalog}><FileText aria-hidden />{catalogBusy ? 'Preparando catálogo…' : 'Gerar catálogo em PDF'}</button>
-          {manage && <div className="row"><button className="btn" onClick={() => setPanel('import')}>Importar planilha</button><Link className="btn primary" href="/produtos/novo"><Plus aria-hidden />Produto</Link></div>}
+          {manage && <div className="row"><button className="btn" onClick={() => setPanel('import')}>Importar planilha</button><button className="btn" onClick={() => setBulkPhotos(true)}><ImageUp aria-hidden />Fotos em lote</button><Link className="btn primary" href="/produtos/novo"><Plus aria-hidden />Produto</Link></div>}
         </>} />
       {error && <Alert kind="error">{error}</Alert>}
       {ok && <Alert kind="ok">{ok}</Alert>}
+      {bulkPhotos && <BulkPhotos onClose={() => { setBulkPhotos(false); load(); }} onDone={load} />}
 
       {panel === 'import' && (
         <section className="card" style={{ marginBottom: 16 }}>
