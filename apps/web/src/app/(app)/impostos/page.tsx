@@ -5,12 +5,12 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { api } from '@/lib/api';
 import { Alert, PageHeader, Skeleton } from '@/components/ui';
 import { useSession } from '@/lib/session';
+import { fillAllStates, type IcmsRow } from './uf-rates';
 
 type Regime = 'SIMPLES_NACIONAL' | 'LUCRO_PRESUMIDO' | 'LUCRO_REAL' | 'MEI';
-interface IcmsRow { uf: string; cst: string; ratePct?: number; difalInternalPct?: number; difalInterPct?: number; fcpPct?: number }
 interface IbsRow { uf: string; cst: string; classification: string }
 interface Config { regime: Regime; pisRate: number; cofinsRate: number; scArticle: string | null; showTotalTaxes: boolean; presumedCredit: boolean; exceededSublimit: boolean; icmsByUf: IcmsRow[]; ibsCbsByUf: IbsRow[]; updatedAt: string }
-interface Item { company: { id: string; legalName: string; tradeName: string | null; cnpj: string | null; taxRegime: Regime | null }; config: Config | null }
+interface Item { company: { id: string; legalName: string; tradeName: string | null; cnpj: string | null; taxRegime: Regime | null }; originUf: string | null; config: Config | null }
 
 const REGIME: Record<Regime, string> = { SIMPLES_NACIONAL: 'Simples Nacional', LUCRO_PRESUMIDO: 'Lucro Presumido', LUCRO_REAL: 'Lucro Real', MEI: 'Microempreendedor Individual (MEI)' };
 const UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
@@ -29,7 +29,7 @@ export default function ImpostosPage() {
 
   return (
     <>
-      <PageHeader title="Impostos" description={<>Impostos federais e listas por Estado da empresa. <strong>Os valores são informados pelo usuário fiscal autorizado</strong>: o sistema não traz alíquotas prontas.</>} />
+      <PageHeader title="Impostos" description={<>Impostos federais e listas por Estado da empresa. <strong>Os valores são informados pelo usuário fiscal autorizado</strong>: confira com o contador, inclusive as alíquotas de referência do preenchimento automático.</>} />
       {error && <Alert kind="error">{error}</Alert>}
       {ok && <Alert kind="ok">{ok}</Alert>}
       <Alert kind="info">Esta configuração fica registrada por empresa e é usada como fonte principal no cálculo das notas. As regras tributárias aprovadas em Fiscal → Regras tributárias ficam disponíveis para cenários excepcionais.</Alert>
@@ -52,6 +52,7 @@ function CompanyForm({ item, manage, onSaved, onError }: { item: Item; manage: b
   const [icms, setIcms] = useState<IcmsRow[]>(c?.icmsByUf ?? []);
   const [ibs, setIbs] = useState<IbsRow[]>(c?.ibsCbsByUf ?? []);
   const [busy, setBusy] = useState(false);
+  const [filled, setFilled] = useState(0); // recria os campos depois do preenchimento automático
 
   async function save(e: FormEvent) {
     e.preventDefault();
@@ -93,8 +94,14 @@ function CompanyForm({ item, manage, onSaved, onError }: { item: Item; manage: b
 
         <h3 style={{ fontSize: '1rem', marginTop: 20 }}>ICMS por Estado</h3>
         <p className="muted" style={{ marginTop: 0 }}>Esta lista de CSTs/CSOSN por UF será usada para o ICMS dos produtos que não tiverem configuração específica na UF de destino. Para <strong>vender a consumidor final de outro estado</strong> (DIFAL), preencha também a alíquota interna do destino, a interestadual (4, 7 ou 12) e o FCP, conforme o seu contador.</p>
+        {manage && item.originUf && (
+          <div style={{ marginBottom: 12 }}>
+            <button type="button" className="btn" onClick={() => { setIcms(fillAllStates(icms, item.originUf!, regime === 'SIMPLES_NACIONAL' || regime === 'MEI')); setFilled(filled + 1); }}>Preencher todos os estados</button>
+            {filled > 0 && <Alert kind="info">Estados preenchidos a partir de {item.originUf}, mas <strong>ainda não salvos</strong>. São alíquotas gerais de referência: confira com o contador (cigarro, bebida e outros produtos costumam ter alíquota e FCP próprios) e clique em “Salvar impostos”.</Alert>}
+          </div>
+        )}
         {icms.map((r, i) => (
-          <div className="row" key={`${r.uf}-${icms.length}`} style={{ gap: 8, marginBottom: 6, flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div className="row" key={`${r.uf}-${icms.length}-${filled}`} style={{ gap: 8, marginBottom: 6, flexWrap: 'wrap', alignItems: 'flex-end' }}>
             <div><label>UF</label><select aria-label="UF" value={r.uf} onChange={(e) => setIcms(icms.map((x, k) => (k === i ? { ...x, uf: e.target.value } : x)))} style={{ width: 90 }}>{UFS.map((u) => <option key={u}>{u}</option>)}</select></div>
             <div><label>CST/CSOSN</label><input aria-label="CST/CSOSN" placeholder="Ex.: 00 ou 102" value={r.cst} maxLength={3} onChange={(e) => setIcms(icms.map((x, k) => (k === i ? { ...x, cst: e.target.value.replace(/\D/g, '') } : x)))} style={{ width: 170 }} /></div>
             <div><label>Alíquota (%)</label><input aria-label="Alíquota %" placeholder="Ex.: 18" inputMode="decimal" min={0} max={100} step="0.01" value={r.ratePct === undefined ? '' : fmt(r.ratePct)} onChange={(e) => setIcms(icms.map((x, k) => (k === i ? { ...x, ratePct: e.target.value === '' ? undefined : Math.min(100, num(e.target.value)) } : x)))} style={{ width: 170 }} /></div>

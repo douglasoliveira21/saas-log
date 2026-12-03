@@ -51,11 +51,13 @@ export class FederalTaxService {
 
   list(ctx: AuthContext) {
     return this.prisma.withContext(ctx, async (tx) => {
-      const companies = await tx.company.findMany({ where: { tenantId: ctx.tenantId!, active: true }, orderBy: { legalName: 'asc' }, select: { id: true, legalName: true, tradeName: true, cnpj: true, taxRegime: true } });
+      const companies = await tx.company.findMany({ where: { tenantId: ctx.tenantId!, active: true }, orderBy: { legalName: 'asc' }, select: { id: true, legalName: true, tradeName: true, cnpj: true, taxRegime: true, establishments: { select: { state: true, kind: true } } } });
       const cfgs = await tx.federalTaxConfig.findMany({ where: { tenantId: ctx.tenantId! } });
       return companies.map((c) => {
         const x = cfgs.find((k) => k.companyId === c.id);
-        return { company: c, config: x ? { regime: x.regime, pisRate: Number(x.pisRate), cofinsRate: Number(x.cofinsRate), scArticle: x.scArticle, showTotalTaxes: x.showTotalTaxes, presumedCredit: x.presumedCredit, exceededSublimit: x.exceededSublimit, icmsByUf: x.icmsByUf, ibsCbsByUf: x.ibsCbsByUf, updatedAt: x.updatedAt } : null };
+        const { establishments, ...company } = c;
+        const originUf = (establishments.find((e) => e.kind === 'MATRIZ' && e.state) ?? establishments.find((e) => e.state))?.state ?? null;
+        return { company, originUf, config: x ? { regime: x.regime, pisRate: Number(x.pisRate), cofinsRate: Number(x.cofinsRate), scArticle: x.scArticle, showTotalTaxes: x.showTotalTaxes, presumedCredit: x.presumedCredit, exceededSublimit: x.exceededSublimit, icmsByUf: x.icmsByUf, ibsCbsByUf: x.ibsCbsByUf, updatedAt: x.updatedAt } : null };
       });
     });
   }
