@@ -159,7 +159,7 @@ describe('Venda: tabela varejo/atacado, vendedor automático, carteira de client
     await ana.get(`/api/sales/orders/${o}/documents/00000000-0000-4000-8000-000000000000/file`).expect(404);
   });
 
-  it('edição de cliente: altera dados, apaga campo opcional com null, valida e-mail/telefone/CEP e mantém o tipo', async () => {
+  it('edição de cliente: altera dados, apaga campo opcional com null, valida e-mail/telefone/CEP e permite corrigir o tipo', async () => {
     const c = await customer(owner, 'Editar', { email: 'velho@x.com', phone: '(11) 98888-7777', city: 'Campinas', state: 'SP', zipCode: '13000-000' });
     await owner.patch(`/api/customers/${c.id}`).set(H).send({ name: 'Nome Novo', email: 'novo@x.com', city: 'Santos', priceTable: 'WHOLESALE', phone: null, zipCode: null }).expect(200);
     const row = await admin.customer.findUniqueOrThrow({ where: { id: c.id } });
@@ -167,7 +167,8 @@ describe('Venda: tabela varejo/atacado, vendedor automático, carteira de client
     await owner.patch(`/api/customers/${c.id}`).set(H).send({ email: 'sem-arroba' }).expect(400);
     await owner.patch(`/api/customers/${c.id}`).set(H).send({ phone: '123' }).expect(400);
     await owner.patch(`/api/customers/${c.id}`).set(H).send({ zipCode: '123' }).expect(400);
-    await owner.patch(`/api/customers/${c.id}`).set(H).send({ kind: 'PJ' }).expect(400); // o tipo não muda
+    await owner.patch(`/api/customers/${c.id}`).set(H).send({ kind: 'XX' }).expect(400);
+    await owner.patch(`/api/customers/${c.id}`).set(H).send({ kind: 'PJ' }).expect(200); // cadastro com o tipo errado pode ser corrigido
     await ana.patch(`/api/customers/${c.id}`).set(H).send({ city: 'X' }).expect(200); // vendedor tem customers.manage
     await buyer.patch(`/api/customers/${c.id}`).set(H).send({ city: 'Y' }).expect(403);
     const other = agent();

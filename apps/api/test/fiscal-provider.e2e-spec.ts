@@ -251,9 +251,9 @@ describe('Emissão fiscal por provedor (Focus NFe simulado): NF-e e NFC-e', () =
       expect(sent.ref).toBe(p.id);
       expect(sent.auth).toBe(`Basic ${Buffer.from(`${focus.token}:`).toString('base64')}`);
       expect(sent.body).toMatchObject({
-        natureza_operacao: 'VENDA DE MERCADORIA', tipo_documento: 1, finalidade_emissao: 1, local_destino: 2, consumidor_final: 0,
+        natureza_operacao: 'VENDA DE MERCADORIA', tipo_documento: 1, finalidade_emissao: 1, local_destino: 2, consumidor_final: 1,
         cnpj_emitente: EST_CNPJ, nome_emitente: expect.stringContaining('fpA'), inscricao_estadual_emitente: '111222333444', regime_tributario_emitente: 1, uf_emitente: 'SP', municipio_emitente: 'Campinas',
-        nome_destinatario: 'Cliente PJ', uf_destinatario: 'RJ', cep_destinatario: '20000000', indicador_inscricao_estadual_destinatario: 2,
+        nome_destinatario: 'Cliente PJ', uf_destinatario: 'RJ', cep_destinatario: '20000000', indicador_inscricao_estadual_destinatario: 9,
         valor_produtos: 100, valor_total: 100, modalidade_frete: 9,
       });
       expect(sent.body.items).toHaveLength(1);

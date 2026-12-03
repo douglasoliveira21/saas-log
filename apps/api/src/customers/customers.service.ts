@@ -35,6 +35,7 @@ export class CreateCustomerDto extends CustomerFields {
   @IsOptional() @Validate(CpfCnpjConstraint) document?: string;
 }
 export class UpdateCustomerDto extends CustomerFields {
+  @IsOptional() @IsEnum(CustomerKind) kind?: CustomerKind;
   @IsOptional() @IsString() @Length(2, 200) name?: string;
   @IsOptional() @Validate(CpfCnpjConstraint) document?: string;
   @IsOptional() @IsBoolean() active?: boolean;

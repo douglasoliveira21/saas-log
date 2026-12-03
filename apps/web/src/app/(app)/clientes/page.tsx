@@ -49,11 +49,11 @@ export default function ClientesPage() {
     const entries = [...new FormData(e.currentTarget).entries()];
     try {
       if (editing) {
-        // na edição, campo opcional esvaziado é apagado (null); tipo e carteira não mudam por aqui
+        // na edição, campo opcional esvaziado é apagado (null); a carteira não muda por aqui
         const body: Record<string, unknown> = {};
         for (const [k, v] of entries) {
           const val = String(v).trim();
-          if (k === 'kind' || k === 'salespersonId') continue;
+          if (k === 'salespersonId') continue;
           if (val === '') { if (OPTIONAL.includes(k)) body[k] = null; continue; }
           body[k] = val;
         }
@@ -84,7 +84,7 @@ export default function ClientesPage() {
           <div className="modal-body">
           {error && <Alert kind="error">{error}</Alert>}
           <div className="form-grid">
-            <div><label htmlFor="kind">Tipo *</label><select id="kind" name="kind" defaultValue={editing?.kind ?? 'PJ'} disabled={!!editing} title={editing ? 'O tipo não pode ser alterado' : undefined}><option value="PJ">Pessoa jurídica</option><option value="PF">Pessoa física</option></select></div>
+            <div><label htmlFor="kind">Tipo *</label><select id="kind" name="kind" defaultValue={editing?.kind ?? 'PJ'}><option value="PJ">Pessoa jurídica</option><option value="PF">Pessoa física</option></select></div>
             <div><label htmlFor="name">Nome / razão social *</label><input id="name" name="name" required defaultValue={editing?.name} /></div>
             <div><label htmlFor="document">CPF/CNPJ</label><DocumentField id="document" name="document" defaultValue={editing?.document ?? undefined} fill={editing ? undefined : {name: 'legalName',email: 'email',phone: 'phone',zipCode: 'zipCode',street: 'street',number: 'number',complement: 'complement',district: 'district',city: 'city',state: 'state'}} /></div>
             <div><label htmlFor="stateRegistration">Inscrição estadual</label><input id="stateRegistration" name="stateRegistration" defaultValue={editing?.stateRegistration ?? ''} /></div>

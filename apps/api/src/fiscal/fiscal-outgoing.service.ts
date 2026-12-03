@@ -27,6 +27,12 @@ const OPEN_FOR_EDIT = ['PENDING_VALIDATION', 'READY_TO_TRANSMIT', 'REJECTED'];
  * NÃO gera XML, NÃO assina e NÃO transmite por conta própria: isso depende do provedor/biblioteca (pendente) e do certificado.
  * O que existe aqui garante que, quando houver provedor, nada seja emitido em duplicidade nem marcado como autorizado sem confirmação.
  */
+/**
+ * Inscrição estadual de contribuinte, ou null. Sem número (vazio, "ISENTO") o destinatário vai como não contribuinte (9):
+ * o indicador 2 ("contribuinte isento") é recusado por várias SEFAZ (rejeição 805).
+ */
+export const contributorIe = (ie: string | null | undefined): string | null => (/\d{2}/.test(ie ?? '') ? ie!.trim() : null);
+
 @Injectable()
 export class FiscalOutgoingService implements OnModuleInit {
   constructor(
@@ -271,8 +277,8 @@ export class FiscalOutgoingService implements OnModuleInit {
     const operation = doc.purpose === 'RETURN_SALE' ? 'RETURN_SALE' : 'SALE';
     const out: EngineOutput = await this.rules.compute(tx, ctx.tenantId!, {
       operation, date: new Date(), originUf: est.state, destUf: cust.state ?? (model === '65' ? est.state : null), regime: est.company.taxRegime, recipientKind: null,
-      // mesma condição que a nota usa: outro estado + pessoa física sem inscrição estadual (indIEDest 9)
-      nonContributorInterstate: model === '55' && operation === 'SALE' && !!est.state && !!cust.state && est.state !== cust.state.toUpperCase() && cust.kind === 'PF' && !cust.stateRegistration,
+      // mesma condição que a nota usa: outro estado + destinatário sem inscrição estadual (não contribuinte, indIEDest 9)
+      nonContributorInterstate: model === '55' && operation === 'SALE' && !!est.state && !!cust.state && est.state !== cust.state.toUpperCase() && !contributorIe(cust.stateRegistration),
       items: doc.items.map((i) => ({ key: String(i.line), ncm: i.ncm, productOrigin: i.product?.taxOrigin ?? null, value: Number(i.totalValue) })),
     }, est.company.id);
     for (const p of out.pendencies) add('BLOCKING', `TAX_${p.code}`, p.itemKey ? `Item ${p.itemKey}: ${p.message}` : p.message);
@@ -391,10 +397,10 @@ export class FiscalOutgoingService implements OnModuleInit {
       presence: model === '65' ? (channel === 'STORE' || !(cust.street && cust.city && cust.state) ? 'COUNTER' : 'DELIVERY') : channel === 'STORE' ? 'COUNTER' : channel === 'WEB' ? 'INTERNET' : channel === 'PHONE' ? 'PHONE' : 'OTHER',
       marketplace: channel === 'MARKETPLACE',
       destination: est.state && cust.state && est.state !== cust.state.toUpperCase() ? 2 : 1,
-      finalConsumer: cust.kind === 'PF' || model === '65',
+      finalConsumer: cust.kind === 'PF' || model === '65' || !contributorIe(cust.stateRegistration),
       emitter: { cnpj: onlyDigits(est.cnpj ?? ''), name: est.company.legalName, tradeName: est.company.tradeName, street: est.street ?? '', number: est.number ?? 'SN', district: est.district ?? '', city: est.city ?? '', cMun: est.ibgeCode ?? this.ibge.lookup(est.city, est.state), uf: est.state ?? '', zip: onlyDigits(est.zipCode ?? ''), ie: est.stateRegistration ?? '', regime: regime as 1 | 3 | 4, cnae: est.cnae ? onlyDigits(est.cnae) : null },
       recipient: cDoc || cust.name ? {
-        document: cDoc || null, name: cust.name, ie: cust.stateRegistration, ieIndicator: cust.stateRegistration ? 1 : cust.kind === 'PF' ? 9 : 2,
+        document: cDoc || null, name: cust.name, ie: contributorIe(cust.stateRegistration), ieIndicator: contributorIe(cust.stateRegistration) ? 1 : 9,
         street: cust.street, number: cust.number ?? 'SN', district: cust.district, city: cust.city, cMun: cust.ibgeCode ?? this.ibge.lookup(cust.city, cust.state), uf: cust.state?.toUpperCase() ?? null, zip: onlyDigits(cust.zipCode ?? '') || null, phone: onlyDigits(cust.phone ?? '') || null, email: cust.email,
       } : null,
       items: doc.items.map((i) => ({
