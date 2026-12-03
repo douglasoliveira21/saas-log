@@ -13,7 +13,7 @@ import { Photos } from './photos';
 interface Attr { name: string; value: string }
 interface Product {
   id: string; sku: string; name: string; title: string | null; barcode: string | null; brand: string | null; model: string | null; mpn: string | null; condition: string; warrantyMonths: number | null;
-  categoryId: string | null; saleUnit: string; unitsPerBox: number | null; purchaseUnit: string; unitConversion: number; shortDescription: string | null; description: string | null; attributes: Attr[];
+  categoryId: string | null; saleUnit: string; unitsPerBox: number | null; infoUnits: number | null; purchaseUnit: string; unitConversion: number; shortDescription: string | null; description: string | null; attributes: Attr[];
   netWeightG: number | null; grossWeightG: number | null; heightMm: number | null; widthMm: number | null; lengthMm: number | null;
   costPrice: string | null; extraCost: string | null; suggestedPrice: string | null; wholesalePrice: string | null; minPrice: string | null; targetMarginPct: string | null;
   minStock: number; maxStock: number | null; reorderPoint: number | null; leadTimeDays: number | null; locationNote: string | null;
@@ -103,6 +103,9 @@ export default function ProdutoEditorPage() {
       if (!Number.isInteger(n) || n < 2) { setError('Informe quantas unidades vêm em cada caixa (mínimo 2).'); setBusy(false); return; }
       body.unitsPerBox = n;
     } else if (!isNew || p?.unitsPerBox) body.unitsPerBox = null;
+    const inside = body.saleUnit === 'CX' ? '' : s('infoUnits').replace(/\D/g, '');
+    if (inside && Number(inside) < 2) { setError('Unidades dentro do pacote: informe 2 ou mais, ou deixe em branco.'); setBusy(false); return; }
+    if (inside) body.infoUnits = Number(inside); else if (!isNew) body.infoUnits = null;
     body.condition = s('condition') || 'NEW';
     if (s('categoryId')) body.categoryId = s('categoryId'); else if (!isNew) body.categoryId = null;
     body.attributes = attrs.map((a) => ({ name: a.name.trim(), value: a.value.trim() })).filter((a) => a.name && a.value);
@@ -165,6 +168,11 @@ export default function ProdutoEditorPage() {
                     {[...UNITS, ...(UNITS.some(([c]) => c === saleUnit) ? [] : [[saleUnit, saleUnit] as [string, string]])].map(([c, l]) => <option key={c} value={c}>{l}</option>)}
                   </select>
                 </Field>
+                {saleUnit !== 'CX' && (
+                  <Field id="infoUnits" label="Unidades dentro do pacote (informativo)" hint="Ex.: 50. Mostra ao vendedor quanto sai cada unidade. A venda, o estoque e a nota continuam por pacote.">
+                    <input id="infoUnits" name="infoUnits" inputMode="numeric" maxLength={6} defaultValue={p?.infoUnits ?? ''} placeholder="ex.: 50" />
+                  </Field>
+                )}
                 {saleUnit === 'CX' && (
                   <Field id="unitsPerBox" label="Unidades em cada caixa" req hint="O preço de venda abaixo passa a ser o da caixa fechada; o sistema divide pela quantidade para achar o preço de cada unidade.">
                     <input id="unitsPerBox" inputMode="numeric" value={perBox} onChange={(e) => { setPerBox(e.target.value.replace(/\D/g, '')); setDirty(true); }} placeholder="ex.: 12" disabled={!manage} />

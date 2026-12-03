@@ -34,3 +34,9 @@ export function linePrice(p: PackProduct | undefined, table: string, mode: SellM
 }
 
 export const brlNum = (n: number) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+
+/** Só informativo: quanto sai cada unidade dentro do pacote ("≈ R$ 1,20 por unidade (50 no pacote)"). Vazio se não se aplica. */
+export function perUnitInfo(units: number | null | undefined, price: number | null | undefined): string {
+  if (!units || units < 2 || !price || !Number.isFinite(price)) return '';
+  return `≈ ${brlNum(price / units)} por unidade (${units} no pacote)`;
+}

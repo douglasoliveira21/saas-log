@@ -1,7 +1,11 @@
+import { perUnitInfo } from '@/lib/packs';
+
 export interface CatalogProduct {
   id: string;
   name: string;
   suggestedPrice: string | null;
+  saleUnit?: string | null;
+  infoUnits?: number | null;
   images: { id: string }[];
 }
 
@@ -16,7 +20,7 @@ export function catalogHtml(products: CatalogProduct[], company: string, origin:
       const photo = product.images[0];
       const src = photo ? `${origin}/api/products/${encodeURIComponent(product.id)}/images/${encodeURIComponent(photo.id)}/file` : '';
       const price = product.suggestedPrice === null ? NaN : Number(product.suggestedPrice);
-      return `<article><div class="photo"><span>Sem foto</span>${photo ? `<img src="${escape(src)}" alt="" onerror="this.remove()">` : ''}</div><h2>${escape(product.name)}</h2><div class="price">${Number.isFinite(price) ? escape(currency.format(price)) : 'Consulte o preço'}</div></article>`;
+      return `<article><div class="photo"><span>Sem foto</span>${photo ? `<img src="${escape(src)}" alt="" onerror="this.remove()">` : ''}</div><h2>${escape(product.name)}</h2><div class="price">${Number.isFinite(price) ? escape(currency.format(price)) : 'Consulte o preço'}</div>${product.saleUnit !== 'CX' && perUnitInfo(product.infoUnits, price) ? `<small>${escape(perUnitInfo(product.infoUnits, price))}</small>` : ''}</article>`;
     }).join('');
     return `<section class="sheet"><header><div><div class="eyebrow">${escape(company)}</div><h1>Catálogo de produtos</h1></div>${logoVersion ? `<img class="logo" src="${escape(`${origin}/api/branding/logo?v=${logoVersion}`)}" alt="" onerror="this.remove()">` : ''}</header><main>${cards}</main><footer><span>${escape(company)}</span><span>${index + 1} / ${totalPages}</span></footer></section>`;
   }).join('');

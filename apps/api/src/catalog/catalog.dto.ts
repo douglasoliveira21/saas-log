@@ -46,6 +46,8 @@ export class ProductFields {
   @IsOptional() @IsString() @Length(1, 6) saleUnit?: string;
   /** Unidades em cada caixa (só vale com unidade de venda CX; o preço cadastrado passa a ser o da caixa fechada). */
   @IsOptional() @ValidateIf((o) => o.unitsPerBox !== null) @IsInt({ message: 'Unidades por caixa: informe um número inteiro.' }) @Min(2, { message: 'Unidades por caixa: mínimo 2.' }) @Max(100000) unitsPerBox?: number | null;
+  /** Só informativo: quantas unidades vêm dentro do pacote (não altera venda, estoque nem nota). */
+  @IsOptional() @ValidateIf((o) => o.infoUnits !== null) @IsInt({ message: 'Unidades no pacote: informe um número inteiro.' }) @Min(2, { message: 'Unidades no pacote: mínimo 2.' }) @Max(100000) infoUnits?: number | null;
   @IsOptional() @IsString() @Length(1, 6) purchaseUnit?: string;
   @IsOptional() @IsInt() @Min(1) @Max(100000) unitConversion?: number;
   @IsOptional() @IsInt() @Min(0) netWeightG?: number;

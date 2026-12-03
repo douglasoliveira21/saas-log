@@ -16,7 +16,7 @@ import { BoletoActions, DeliveryProofs, printPackage } from './documents';
 import { SicoobAllBoletos, SicoobInstallment, useOrderCharges } from './sicoob';
 import { EmitInvoice } from './fiscal-emit';
 import { ProductField, ProductSearchDialog } from './product-search';
-import { brlNum, isPackProduct, linePrice, tablePrices, type SellMode } from '@/lib/packs';
+import { brlNum, isPackProduct, linePrice, perUnitInfo, tablePrices, type SellMode } from '@/lib/packs';
 
 const FISCAL_STATUS: Record<string, string> = { DRAFT: 'Em preparação', PENDING_VALIDATION: 'Com pendências', READY_TO_TRANSMIT: 'Pronta para transmitir', TRANSMITTING: 'Transmitindo', PENDING_CONSULT: 'Aguardando SEFAZ', COMMUNICATION_FAILURE: 'Falha de comunicação', REJECTED: 'Rejeitada', AUTHORIZED: 'Autorizada', CANCELLED: 'Cancelada', DENIED: 'Denegada' };
 import type { PaymentTerm } from '@/components/payment-terms';
@@ -35,7 +35,7 @@ interface Detail extends OrderRow {
   customerId: string; warehouseId: string; fiscalDocType: FiscalChoice; installmentCount: number; firstDueDate: string | null; installmentIntervalDays: number; installments: { id: string; hasBoleto?: boolean; cancelReason?: string | null; installmentNo: number; installmentTotal: number; dueDate: string; amount: string; status: string }[]; notes?: string | null; subtotal: string; discountTotal: string; shipping: string; approvalReason: string | null; cancelReason: string | null; warehouse: { code: string };
   items: { id: string; productId: string; quantity: number; unitPrice: string; discountPct: string; total: string; returnedQty: number; costSnapshot?: string | null; sellMode?: SellMode; packSize?: number | null; packPrice?: string | null; product: { sku: string; name: string; saleUnit?: string | null } }[];
 }
-interface Product { id: string; sku: string; name: string; suggestedPrice: string | null; wholesalePrice?: string | null; saleUnit?: string | null; unitsPerBox?: number | null; images?: { id: string }[] }
+interface Product { id: string; sku: string; name: string; suggestedPrice: string | null; wholesalePrice?: string | null; saleUnit?: string | null; unitsPerBox?: number | null; infoUnits?: number | null; images?: { id: string }[] }
 interface Customer extends Address { id: string; name: string; kind?: string; document?: string | null; priceTable?: string }
 interface Seller { id: string; name: string; active: boolean }
 /** Condição de boleto já gravada no rascunho em edição. */
@@ -321,6 +321,7 @@ export default function VendasPage() {
               <div className="line-grid" key={i}>
                 <div style={{ minWidth: 0 }}>
                   <ProductField product={products.find((x) => x.id === l.productId)} onOpen={() => setPicker({ index: i })} />
+                  {(() => { const lp = products.find((x) => x.id === l.productId); const info = lp && !isPackProduct(lp) ? perUnitInfo(lp.infoUnits, num(l.unitPrice)) : ''; return info ? <div className="muted" style={{ fontSize: '0.8rem' }}>{info}</div> : null; })()}
                   {(() => { const lp = products.find((x) => x.id === l.productId); if (!lp || !isPackProduct(lp)) return null; const t = tablePrices(lp, meta.priceTable); return (
                     <div className="pack-opts">
                       <span className="seg" role="group" aria-label="Como vender"><button type="button" aria-pressed={l.mode === 'PACK'} onClick={() => setMode(i, 'PACK')}>Caixa fechada</button><button type="button" aria-pressed={l.mode === 'UNIT'} onClick={() => setMode(i, 'UNIT')}>Unidade</button></span>

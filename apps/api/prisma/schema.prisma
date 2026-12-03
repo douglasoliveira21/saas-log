@@ -486,6 +486,8 @@ model Product {
   unitConversion   Int         @default(1) @map("unit_conversion")
   /// Unidades em cada caixa quando a unidade de venda é CX; o preço cadastrado é o da caixa fechada. Nulo = sem venda fracionada.
   unitsPerBox      Int?        @map("units_per_box")
+  /// Só informativo: unidades dentro do pacote, para mostrar o preço de cada uma.
+  infoUnits        Int?        @map("info_units")
   netWeightG       Int?        @map("net_weight_g")
   grossWeightG     Int?        @map("gross_weight_g")
   heightMm         Int?        @map("height_mm")

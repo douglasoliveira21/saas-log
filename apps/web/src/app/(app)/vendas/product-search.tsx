@@ -4,9 +4,9 @@ import { Check, ChevronDown, ImageOff, Search } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { Dialog } from '@/components/ui';
 import { api } from '@/lib/api';
-import { brlNum, isPackProduct, tablePrices } from '@/lib/packs';
+import { brlNum, isPackProduct, perUnitInfo, tablePrices } from '@/lib/packs';
 
-export interface PickProduct { id: string; sku: string; name: string; suggestedPrice: string | null; wholesalePrice?: string | null; saleUnit?: string | null; unitsPerBox?: number | null; images?: { id: string }[] }
+export interface PickProduct { id: string; sku: string; name: string; suggestedPrice: string | null; wholesalePrice?: string | null; saleUnit?: string | null; unitsPerBox?: number | null; infoUnits?: number | null; images?: { id: string }[] }
 
 /** Miniatura da foto principal (WebP leve, carregada só quando aparece na tela); sem foto, um ícone neutro. */
 export function ProductThumb({ p, size, quality = 96 }: { p: PickProduct; size: number; quality?: number }) {
@@ -91,7 +91,7 @@ export function ProductSearchDialog({ initial, usedIds, table, onConfirm, onClos
                 <span className="ps-photo"><ProductThumb p={p} size={160} quality={256} /><span className="ps-check" aria-hidden>{on && <Check size={16} />}</span></span>
                 <strong className="ps-name">{p.name}</strong>
                 <small className="ps-sku">{p.sku}</small>
-                <span className="ps-price">{used ? <span className="badge">Já no pedido</span> : pack && tp.box !== null ? <><span>{brlNum(tp.box)} <small>cx c/ {tp.per}</small></span><small className="ps-unit">{brlNum(tp.unit as number)} cada unidade</small></> : tp.unit !== null ? brlNum(tp.unit) : <span className="muted">Sem preço</span>}</span>
+                <span className="ps-price">{used ? <span className="badge">Já no pedido</span> : pack && tp.box !== null ? <><span>{brlNum(tp.box)} <small>cx c/ {tp.per}</small></span><small className="ps-unit">{brlNum(tp.unit as number)} cada unidade</small></> : tp.unit !== null ? <>{brlNum(tp.unit)}{perUnitInfo(p.infoUnits, tp.unit) && <small className="ps-unit" style={{ display: 'block' }}>{perUnitInfo(p.infoUnits, tp.unit)}</small>}</> : <span className="muted">Sem preço</span>}</span>
               </button>
             );
           })}
