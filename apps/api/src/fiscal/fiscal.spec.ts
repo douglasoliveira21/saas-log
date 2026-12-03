@@ -144,6 +144,6 @@ describe('motor fiscal', () => {
     const a = calculate(input, rules);
     expect(calculate(input, rules)).toEqual(a);
     expect(a.rulesUsed[0]).toMatchObject({ versionId: 'r1-v1', version: 1, sourceReference: 'Referência fiscal 12/2026' });
-    expect(a.engineVersion).toBe('1.2.0');
+    expect(a.engineVersion).toBe('1.3.0');
   });
 });

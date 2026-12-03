@@ -1,7 +1,7 @@
 import { BadRequestException, Body, Controller, Get, Injectable, NotFoundException, Param, ParseUUIDPipe, Put } from '@nestjs/common';
 import { TaxRegime } from '@prisma/client';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEnum, IsIn, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested } from 'class-validator';
 import { AuditService } from '../audit/audit.service';
 import { AuthContext, CurrentAuth, RequirePermissions } from '../common/auth';
 import { PrismaService } from '../prisma/prisma.service';
@@ -13,6 +13,10 @@ class IcmsRow {
   @Matches(/^[A-Za-z]{2}$/, { message: 'UF inválida.' }) uf: string;
   @Matches(/^\d{2,3}$/, { message: 'CST/CSOSN deve ter 2 ou 3 dígitos.' }) cst: string;
   @IsOptional() @IsNumber(rate) @Min(0) @Max(100) ratePct?: number;
+  /** DIFAL (venda interestadual a consumidor final não contribuinte): alíquota interna do destino, interestadual e FCP. */
+  @IsOptional() @IsNumber(rate) @Min(0) @Max(100) difalInternalPct?: number;
+  @IsOptional() @IsIn([4, 7, 12], { message: 'A alíquota interestadual deve ser 4, 7 ou 12.' }) difalInterPct?: number;
+  @IsOptional() @IsNumber(rate) @Min(0) @Max(10) fcpPct?: number;
 }
 class IbsCbsRow {
   @Matches(/^[A-Za-z]{2}$/, { message: 'UF inválida.' }) uf: string;
@@ -65,7 +69,7 @@ export class FederalTaxService {
       const data = {
         regime: dto.regime, pisRate: dto.pisRate, cofinsRate: dto.cofinsRate, scArticle: dto.scArticle?.trim() || null,
         showTotalTaxes: dto.showTotalTaxes, presumedCredit: dto.presumedCredit, exceededSublimit: dto.exceededSublimit,
-        icmsByUf: dto.icmsByUf.map((r) => ({ uf: r.uf.toUpperCase(), cst: r.cst, ...(r.ratePct !== undefined ? { ratePct: r.ratePct } : {}) })),
+        icmsByUf: dto.icmsByUf.map((r) => ({ uf: r.uf.toUpperCase(), cst: r.cst, ...(r.ratePct !== undefined ? { ratePct: r.ratePct } : {}), ...(r.difalInternalPct !== undefined ? { difalInternalPct: r.difalInternalPct } : {}), ...(r.difalInterPct !== undefined ? { difalInterPct: r.difalInterPct } : {}), ...(r.fcpPct !== undefined ? { fcpPct: r.fcpPct } : {}) })),
         ibsCbsByUf: dto.ibsCbsByUf.map((r) => ({ uf: r.uf.toUpperCase(), cst: r.cst, classification: r.classification.trim() })),
         updatedById: ctx.userId,
       };

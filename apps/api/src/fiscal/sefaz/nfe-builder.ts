@@ -26,6 +26,8 @@ export interface NfeItem {
   pis: { cst: string; base?: number; rate?: number; amount?: number };
   cofins: { cst: string; base?: number; rate?: number; amount?: number };
   rtcRates?: { uf: number; municipal: number; cbs: number };
+  /** Partilha do ICMS para a UF de destino (DIFAL). */
+  difal?: { base: number; internalPct: number; interPct: number; fcpPct: number; amount: number; fcpAmount: number };
 }
 
 export interface NfeInput {
@@ -97,12 +99,17 @@ const OTHER_CONTRIBUTION_CSTS = ['49', '50', '51', '52', '53', '54', '55', '56',
 export const supportedContributionCst = (cst: string) => /^(0[124-9])$/.test(cst) || OTHER_CONTRIBUTION_CSTS.includes(cst);
 export const validNfeCfopFormat = (cfop: string) => /^[123567]\d{3}$/.test(cfop);
 
+function difalXml(d: NonNullable<NfeItem['difal']>): string {
+  const fcp = d.fcpPct > 0;
+  return `<ICMSUFDest><vBCUFDest>${dec(d.base)}</vBCUFDest>${fcp ? `<vBCFCPUFDest>${dec(d.base)}</vBCFCPUFDest><pFCPUFDest>${dec(d.fcpPct, 4)}</pFCPUFDest>` : ''}<pICMSUFDest>${dec(d.internalPct, 4)}</pICMSUFDest><pICMSInter>${dec(d.interPct)}</pICMSInter><pICMSInterPart>100.0000</pICMSInterPart>${fcp ? `<vFCPUFDest>${dec(d.fcpAmount)}</vFCPUFDest>` : ''}<vICMSUFDest>${dec(d.amount)}</vICMSUFDest><vICMSUFRemet>0.00</vICMSUFRemet></ICMSUFDest>`;
+}
+
 function rtcValues(item: NfeItem, freight: number) {
   const rates = item.rtcRates;
   if (!rates) return null;
   const money = (value: number) => Math.round(value * 100);
   const contribution = (tax: NfeItem['pis']) => /^0[4-9]$/.test(tax.cst.trim()) ? 0 : money(tax.amount ?? 0);
-  const base = Math.max(0, money(item.total) + money(freight) - contribution(item.pis) - contribution(item.cofins) - (item.icms.regime === 'NORMAL' && item.icms.code.trim() === '00' ? money(item.icms.amount ?? 0) : 0));
+  const base = Math.max(0, money(item.total) + money(freight) - contribution(item.pis) - contribution(item.cofins) - (item.icms.regime === 'NORMAL' && item.icms.code.trim() === '00' ? money(item.icms.amount ?? 0) : 0) - money(item.difal?.amount ?? 0) - money(item.difal?.fcpAmount ?? 0));
   const amount = (rate: number) => Math.round(base * rate / 100) / 100;
   return { base: base / 100, uf: amount(rates.uf), municipal: amount(rates.municipal), cbs: amount(rates.cbs) };
 }
@@ -155,7 +162,7 @@ export function buildNfeXml(n: NfeInput): string {
     const gtin = i.gtin && /^\d{8}$|^\d{12,14}$/.test(i.gtin) ? i.gtin : 'SEM GTIN';
     const vUn = i.total / i.quantity;
     const itemRtc = rtc[idx];
-    return `<det nItem="${i.line}"><prod>${tag('cProd', txt(i.code, 60))}${tag('cEAN', gtin)}${tag('xProd', homologFirst ? HOMOLOG_PRODUCT : txt(i.description, 120))}${tag('NCM', digits(i.ncm))}${i.cest ? tag('CEST', digits(i.cest)) : ''}${tag('CFOP', i.cfop)}${tag('uCom', txt(i.unit, 6))}${tag('qCom', dec(i.quantity, 4))}${tag('vUnCom', vUn.toFixed(10).replace(/0+$/, '').replace(/\.$/, '.0').replace(/^(\d+)\.(\d)$/, '$1.$2'))}${tag('vProd', dec(i.total))}${tag('cEANTrib', gtin)}${tag('uTrib', txt(i.unit, 6))}${tag('qTrib', dec(i.quantity, 4))}${tag('vUnTrib', vUn.toFixed(10).replace(/0+$/, '').replace(/\.$/, '.0'))}${frete[idx] > 0 ? tag('vFrete', dec(frete[idx])) : ''}<indTot>1</indTot></prod><imposto>${icmsXml(i.icms)}${pisCofins('PIS', i.pis)}${pisCofins('COFINS', i.cofins)}${itemRtc && i.rtcRates ? rtcItemXml(i.rtcRates, itemRtc) : ''}</imposto>${itemRtc ? tag('vItem', dec(i.total + frete[idx])) : ''}</det>`;
+    return `<det nItem="${i.line}"><prod>${tag('cProd', txt(i.code, 60))}${tag('cEAN', gtin)}${tag('xProd', homologFirst ? HOMOLOG_PRODUCT : txt(i.description, 120))}${tag('NCM', digits(i.ncm))}${i.cest ? tag('CEST', digits(i.cest)) : ''}${tag('CFOP', i.cfop)}${tag('uCom', txt(i.unit, 6))}${tag('qCom', dec(i.quantity, 4))}${tag('vUnCom', vUn.toFixed(10).replace(/0+$/, '').replace(/\.$/, '.0').replace(/^(\d+)\.(\d)$/, '$1.$2'))}${tag('vProd', dec(i.total))}${tag('cEANTrib', gtin)}${tag('uTrib', txt(i.unit, 6))}${tag('qTrib', dec(i.quantity, 4))}${tag('vUnTrib', vUn.toFixed(10).replace(/0+$/, '').replace(/\.$/, '.0'))}${frete[idx] > 0 ? tag('vFrete', dec(frete[idx])) : ''}<indTot>1</indTot></prod><imposto>${icmsXml(i.icms)}${pisCofins('PIS', i.pis)}${pisCofins('COFINS', i.cofins)}${i.difal ? difalXml(i.difal) : ''}${itemRtc && i.rtcRates ? rtcItemXml(i.rtcRates, itemRtc) : ''}</imposto>${itemRtc ? tag('vItem', dec(i.total + frete[idx])) : ''}</det>`;
   });
 
   const sum = (f: (i: NfeItem) => number) => n.items.reduce((s, i) => s + Math.round(f(i) * 100), 0) / 100;
@@ -180,7 +187,7 @@ export function buildNfeXml(n: NfeInput): string {
 
   const pag = `<pag>${n.payments.map((p) => `<detPag>${tag('tPag', p.tPag)}${p.tPag === '99' ? '<xPag>Outros</xPag>' : ''}${tag('vPag', dec(p.vPag))}${['03', '04'].includes(p.tPag) ? '<card><tpIntegra>2</tpIntegra></card>' : ''}</detPag>`).join('')}</pag>`;
 
-  const total = `<total><ICMSTot><vBC>${dec(vBC)}</vBC><vICMS>${dec(vICMS)}</vICMS><vICMSDeson>0.00</vICMSDeson><vFCP>0.00</vFCP><vBCST>0.00</vBCST><vST>0.00</vST><vFCPST>0.00</vFCPST><vFCPSTRet>0.00</vFCPSTRet><vProd>${dec(vProd)}</vProd><vFrete>${dec(vFrete)}</vFrete><vSeg>0.00</vSeg><vDesc>0.00</vDesc><vII>0.00</vII><vIPI>0.00</vIPI><vIPIDevol>0.00</vIPIDevol><vPIS>${dec(vPIS)}</vPIS><vCOFINS>${dec(vCOFINS)}</vCOFINS><vOutro>0.00</vOutro><vNF>${dec(vNF)}</vNF></ICMSTot>${rtcTotalXml(rtc, vNF)}</total>`;
+  const total = `<total><ICMSTot><vBC>${dec(vBC)}</vBC><vICMS>${dec(vICMS)}</vICMS><vICMSDeson>0.00</vICMSDeson>${n.items.some((i) => i.difal) ? `<vFCPUFDest>${dec(sum((i) => i.difal?.fcpAmount ?? 0))}</vFCPUFDest><vICMSUFDest>${dec(sum((i) => i.difal?.amount ?? 0))}</vICMSUFDest><vICMSUFRemet>0.00</vICMSUFRemet>` : ''}<vFCP>0.00</vFCP><vBCST>0.00</vBCST><vST>0.00</vST><vFCPST>0.00</vFCPST><vFCPSTRet>0.00</vFCPSTRet><vProd>${dec(vProd)}</vProd><vFrete>${dec(vFrete)}</vFrete><vSeg>0.00</vSeg><vDesc>0.00</vDesc><vII>0.00</vII><vIPI>0.00</vIPI><vIPIDevol>0.00</vIPIDevol><vPIS>${dec(vPIS)}</vPIS><vCOFINS>${dec(vCOFINS)}</vCOFINS><vOutro>0.00</vOutro><vNF>${dec(vNF)}</vNF></ICMSTot>${rtcTotalXml(rtc, vNF)}</total>`;
 
   const paid = n.payments.reduce((s, p) => s + Math.round(p.vPag * 100), 0);
   if (paid < Math.round(vNF * 100) && !n.returnOf) throw new Error(`O total pago (${dec(paid / 100)}) é menor que o valor da nota (${dec(vNF)}).`);

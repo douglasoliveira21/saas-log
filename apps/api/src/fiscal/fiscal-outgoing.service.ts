@@ -271,6 +271,8 @@ export class FiscalOutgoingService implements OnModuleInit {
     const operation = doc.purpose === 'RETURN_SALE' ? 'RETURN_SALE' : 'SALE';
     const out: EngineOutput = await this.rules.compute(tx, ctx.tenantId!, {
       operation, date: new Date(), originUf: est.state, destUf: cust.state ?? (model === '65' ? est.state : null), regime: est.company.taxRegime, recipientKind: null,
+      // mesma condição que a nota usa: outro estado + pessoa física sem inscrição estadual (indIEDest 9)
+      nonContributorInterstate: model === '55' && operation === 'SALE' && !!est.state && !!cust.state && est.state !== cust.state.toUpperCase() && cust.kind === 'PF' && !cust.stateRegistration,
       items: doc.items.map((i) => ({ key: String(i.line), ncm: i.ncm, productOrigin: i.product?.taxOrigin ?? null, value: Number(i.totalValue) })),
     }, est.company.id);
     for (const p of out.pendencies) add('BLOCKING', `TAX_${p.code}`, p.itemKey ? `Item ${p.itemKey}: ${p.message}` : p.message);
@@ -401,6 +403,7 @@ export class FiscalOutgoingService implements OnModuleInit {
         icmsCode: taxOf(i, 'ICMS')?.csosn ?? taxOf(i, 'ICMS')?.cst ?? null, pisCst: taxOf(i, 'PIS')?.cst ?? null, cofinsCst: taxOf(i, 'COFINS')?.cst ?? null,
         taxAmounts: { icms: taxOf(i, 'ICMS')?.amount ?? 0, pis: taxOf(i, 'PIS')?.amount ?? 0, cofins: taxOf(i, 'COFINS')?.amount ?? 0 },
         tax: { icms: det(i, 'ICMS'), pis: det(i, 'PIS'), cofins: det(i, 'COFINS') },
+        difal: (i.declaredTax as { difal?: OutgoingDocument['items'][number]['difal'] } | null)?.difal,
         taxes: Object.fromEntries(Object.entries(taxesOf(i)).map(([code, t]) => [code, { ...t, base: t.base ?? 0, ratePct: t.ratePct ?? 0, amount: t.amount ?? 0 }])),
       })),
       totals: { products: Number(doc.totalProducts ?? 0), freight: Number(doc.totalFreight ?? 0), total },

@@ -7,7 +7,7 @@ import { Alert, PageHeader, Skeleton } from '@/components/ui';
 import { useSession } from '@/lib/session';
 
 type Regime = 'SIMPLES_NACIONAL' | 'LUCRO_PRESUMIDO' | 'LUCRO_REAL' | 'MEI';
-interface IcmsRow { uf: string; cst: string; ratePct?: number }
+interface IcmsRow { uf: string; cst: string; ratePct?: number; difalInternalPct?: number; difalInterPct?: number; fcpPct?: number }
 interface IbsRow { uf: string; cst: string; classification: string }
 interface Config { regime: Regime; pisRate: number; cofinsRate: number; scArticle: string | null; showTotalTaxes: boolean; presumedCredit: boolean; exceededSublimit: boolean; icmsByUf: IcmsRow[]; ibsCbsByUf: IbsRow[]; updatedAt: string }
 interface Item { company: { id: string; legalName: string; tradeName: string | null; cnpj: string | null; taxRegime: Regime | null }; config: Config | null }
@@ -60,7 +60,7 @@ function CompanyForm({ item, manage, onSaved, onError }: { item: Item; manage: b
     try {
       await api(`/fiscal/federal-taxes/${item.company.id}`, 'PUT', {
         regime, pisRate: num(pis), cofinsRate: num(cofins), scArticle: article.trim() || null, showTotalTaxes: showTotal, presumedCredit: presumed, exceededSublimit: sublimit,
-        icmsByUf: icms.map((r) => ({ uf: r.uf, cst: r.cst, ...(r.ratePct !== undefined && !Number.isNaN(r.ratePct) ? { ratePct: r.ratePct } : {}) })),
+        icmsByUf: icms.map((r) => ({ uf: r.uf, cst: r.cst, ...Object.fromEntries((['ratePct', 'difalInternalPct', 'difalInterPct', 'fcpPct'] as const).filter((k) => r[k] !== undefined && !Number.isNaN(r[k])).map((k) => [k, r[k]])) })),
         ibsCbsByUf: ibs,
       });
       onSaved();
@@ -92,12 +92,15 @@ function CompanyForm({ item, manage, onSaved, onError }: { item: Item; manage: b
         </div>
 
         <h3 style={{ fontSize: '1rem', marginTop: 20 }}>ICMS por Estado</h3>
-        <p className="muted" style={{ marginTop: 0 }}>Esta lista de CSTs/CSOSN por UF será usada para o ICMS dos produtos que não tiverem configuração específica na UF de destino.</p>
+        <p className="muted" style={{ marginTop: 0 }}>Esta lista de CSTs/CSOSN por UF será usada para o ICMS dos produtos que não tiverem configuração específica na UF de destino. Para <strong>vender a consumidor final de outro estado</strong> (DIFAL), preencha também a alíquota interna do destino, a interestadual (4, 7 ou 12) e o FCP, conforme o seu contador.</p>
         {icms.map((r, i) => (
-          <div className="row" key={i} style={{ gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+          <div className="row" key={`${r.uf}-${icms.length}`} style={{ gap: 8, marginBottom: 6, flexWrap: 'wrap', alignItems: 'flex-end' }}>
             <div><label>UF</label><select aria-label="UF" value={r.uf} onChange={(e) => setIcms(icms.map((x, k) => (k === i ? { ...x, uf: e.target.value } : x)))} style={{ width: 90 }}>{UFS.map((u) => <option key={u}>{u}</option>)}</select></div>
             <div><label>CST/CSOSN</label><input aria-label="CST/CSOSN" placeholder="Ex.: 00 ou 102" value={r.cst} maxLength={3} onChange={(e) => setIcms(icms.map((x, k) => (k === i ? { ...x, cst: e.target.value.replace(/\D/g, '') } : x)))} style={{ width: 170 }} /></div>
             <div><label>Alíquota (%)</label><input aria-label="Alíquota %" placeholder="Ex.: 18" inputMode="decimal" min={0} max={100} step="0.01" value={r.ratePct === undefined ? '' : fmt(r.ratePct)} onChange={(e) => setIcms(icms.map((x, k) => (k === i ? { ...x, ratePct: e.target.value === '' ? undefined : Math.min(100, num(e.target.value)) } : x)))} style={{ width: 170 }} /></div>
+            {([['difalInternalPct', 'Interna destino (%)'], ['difalInterPct', 'Interestadual (%)'], ['fcpPct', 'FCP (%)']] as const).map(([k, label]) => (
+              <div key={k}><label>{label}</label><input aria-label={`${label} ${r.uf}`} inputMode="decimal" defaultValue={r[k] === undefined ? '' : fmt(r[k])} onChange={(e) => setIcms(icms.map((x, n) => (n === i ? { ...x, [k]: e.target.value.trim() === '' ? undefined : num(e.target.value) } : x)))} style={{ width: 130 }} /></div>
+            ))}
             {manage && <button type="button" className="btn icon ghost" aria-label={`Remover ICMS ${r.uf}`} onClick={() => setIcms(icms.filter((_, k) => k !== i))}><Trash2 /></button>}
           </div>
         ))}

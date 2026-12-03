@@ -41,6 +41,7 @@ export interface OutgoingItem {
   taxAmounts: { icms: number; pis: number; cofins: number };
   /** Base, alíquota e valor de cada tributo (para provedores que montam o XML). */
   tax?: { icms: { base: number; rate: number; amount: number }; pis: { base: number; rate: number; amount: number }; cofins: { base: number; rate: number; amount: number } };
+  difal?: { base: number; internalPct: number; interPct: number; fcpPct: number; amount: number; fcpAmount: number };
   /** Retrato completo e aprovado do motor fiscal, inclusive IBS/CBS. */
   taxes?: Record<string, { cst?: string; csosn?: string; classCode?: string; base: number; ratePct: number; amount: number }>;
 }

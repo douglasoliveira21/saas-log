@@ -2,7 +2,7 @@
 // O sistema NÃO traz alíquotas, CSTs ou CFOPs pré-cadastrados: sem regra aprovada o resultado é uma PENDÊNCIA, nunca um palpite.
 // Puro e determinístico: mesmas entradas + mesmas versões de regra = mesma saída (reprodutível).
 
-export const ENGINE_VERSION = '1.2.0';
+export const ENGINE_VERSION = '1.3.0';
 
 export type Operation = 'PURCHASE' | 'SALE' | 'RETURN_SALE' | 'RETURN_PURCHASE' | 'TRANSFER' | 'OTHER';
 
@@ -54,6 +54,8 @@ export interface EngineInput {
   destUf: string | null;
   regime: string | null;
   recipientKind?: string | null;
+  /** Venda interestadual a consumidor final não contribuinte: exige o DIFAL da UF de destino. */
+  nonContributorInterstate?: boolean;
   items: EngineItem[];
 }
 
@@ -62,14 +64,18 @@ export interface FederalTaxDefaults {
   regime: string;
   pisRate: number;
   cofinsRate: number;
-  icmsByUf: { uf: string; cst: string; ratePct?: number }[];
+  icmsByUf: { uf: string; cst: string; ratePct?: number; difalInternalPct?: number; difalInterPct?: number; fcpPct?: number }[];
 }
 
 export interface Pendency { code: 'NO_RULE' | 'AMBIGUOUS_RULE' | 'UNSUPPORTED_TAX' | 'MISSING_DATA'; itemKey?: string; message: string }
 
 export interface TaxAmount { cst?: string; csosn?: string; classCode?: string; base: number; ratePct: number; amount: number }
 
+/** Partilha do ICMS devida à UF de destino (grupo ICMSUFDest da NF-e). */
+export interface Difal { base: number; internalPct: number; interPct: number; fcpPct: number; amount: number; fcpAmount: number }
+
 export interface ItemResult {
+  difal?: Difal;
   key: string;
   ruleVersionId: string | null;
   cfop: string | null;
@@ -175,6 +181,22 @@ export function calculate(input: EngineInput, rules: RuleCandidate[], federal?: 
       res.taxes[code] = { ...(p.cst ? { cst: p.cst } : {}), ...(p.csosn ? { csosn: p.csosn } : {}), ...(p.classCode ? { classCode: p.classCode } : {}), base, ratePct: rate, amount };
       res.totalTax = round2(res.totalTax + amount);
       totals[code] = round2((totals[code] ?? 0) + amount);
+    }
+    // Simples Nacional/MEI não recolhem o DIFAL nestas vendas.
+    if (input.nonContributorInterstate && !simple) {
+      const row = federal?.icmsByUf.find((x) => x.uf.toUpperCase() === (input.destUf ?? '').toUpperCase());
+      if (row?.difalInternalPct === undefined || row.difalInterPct === undefined) {
+        pendencies.push({ code: 'MISSING_DATA', itemKey: item.key, message: `Venda para fora do estado a consumidor final: cadastre o DIFAL de ${input.destUf} (alíquota interna e interestadual) em Impostos → ICMS por Estado.` });
+        blocked = true;
+      } else {
+        // produto importado (origem 1, 2, 3 ou 8) usa a alíquota interestadual de 4%
+        const interPct = [1, 2, 3, 8].includes(item.productOrigin ?? 0) ? 4 : row.difalInterPct;
+        const base = round2(item.value - (item.discount ?? 0) + (item.freight ?? 0));
+        const fcpPct = row.fcpPct ?? 0;
+        res.difal = { base, internalPct: row.difalInternalPct, interPct, fcpPct, amount: round2((cents(base) * Math.max(0, row.difalInternalPct - interPct)) / 10000), fcpAmount: round2((cents(base) * fcpPct) / 10000) };
+        totals.DIFAL = round2((totals.DIFAL ?? 0) + res.difal.amount);
+        if (fcpPct) totals.FCP_DEST = round2((totals.FCP_DEST ?? 0) + res.difal.fcpAmount);
+      }
     }
     results.push(res);
     if (!blocked) {
