@@ -96,7 +96,7 @@ function CompanyForm({ item, manage, onSaved, onError }: { item: Item; manage: b
         <p className="muted" style={{ marginTop: 0 }}>Esta lista de CSTs/CSOSN por UF será usada para o ICMS dos produtos que não tiverem configuração específica na UF de destino. Para <strong>vender a consumidor final de outro estado</strong> (DIFAL), preencha também a alíquota interna do destino, a interestadual (4, 7 ou 12) e o FCP, conforme o seu contador.</p>
         {manage && item.originUf && (
           <div style={{ marginBottom: 12 }}>
-            <button type="button" className="btn" onClick={() => { setIcms(fillAllStates(icms, item.originUf!, regime === 'SIMPLES_NACIONAL' || regime === 'MEI')); setFilled(filled + 1); }}>Preencher todos os estados</button>
+            <button type="button" className="btn" onClick={() => { setIcms(fillAllStates(icms, item.originUf!, ['SIMPLES_NACIONAL', 'MEI'].includes(item.company.taxRegime ?? regime))); setFilled(filled + 1); }}>Preencher todos os estados</button>
             {filled > 0 && <Alert kind="info">Estados preenchidos a partir de {item.originUf}, mas <strong>ainda não salvos</strong>. São alíquotas gerais de referência: confira com o contador (cigarro, bebida e outros produtos costumam ter alíquota e FCP próprios) e clique em “Salvar impostos”.</Alert>}
           </div>
         )}
