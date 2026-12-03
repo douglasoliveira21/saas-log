@@ -7,6 +7,7 @@ import { useSession } from '@/lib/session';
 import { StockDialog, type StockProduct } from './stock-dialog';
 import { LotsTab } from './lots-tab';
 import { LocationsTab } from './locations-tab';
+import { InventoryTab } from './inventory-tab';
 
 interface Row { productId: string; sku: string; name: string; minStock: number; onHand: number; reserved: number; blocked: number; available: number }
 interface Warehouse { id: string; code: string; name: string; active: boolean }
@@ -34,7 +35,7 @@ export default function EstoquePage() {
   const [status, setStatus] = useState('');
   const [error, setError] = useState('');
   const [ok, setOk] = useState('');
-  const [tab, setTab] = useState<'saldos' | 'lotes' | 'enderecos'>('saldos');
+  const [tab, setTab] = useState<'saldos' | 'inventario' | 'lotes' | 'enderecos'>('saldos');
   const [panel, setPanel] = useState<'move' | 'transfer' | null>(null);
   const [edit, setEdit] = useState<{ mode: 'edit' | 'delete'; product: StockProduct } | null>(null);
 
@@ -82,7 +83,8 @@ export default function EstoquePage() {
       <PageHeader title="Estoque" description={<>Disponível = físico − reservado − bloqueado. Editar e excluir geram ajustes registrados no histórico (nada é apagado); lançamentos errados são corrigidos com estorno.</>} actions={<>
           {canMove && <div className="row"><button className="btn" onClick={() => setPanel('transfer')}>Transferir</button><button className="btn primary" onClick={() => setPanel('move')}>Movimentar</button></div>}
         </>} />
-      <div className="tabs" role="tablist">{([['saldos', 'Saldos e movimentos'], ['lotes', 'Lotes e validade'], ['enderecos', 'Endereços']] as const).map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{l}</button>)}</div>
+      <div className="tabs" role="tablist">{([['saldos', 'Saldos e movimentos'], ['inventario', 'Inventário'], ['lotes', 'Lotes e validade'], ['enderecos', 'Endereços']] as const).filter(([k]) => k !== 'inventario' || canAdjust).map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{l}</button>)}</div>
+      {tab === 'inventario' && <InventoryTab warehouses={whs} onSaved={load} />}
       {tab === 'lotes' && <LotsTab canAdjust={canAdjust} />}
       {tab === 'enderecos' && <LocationsTab warehouses={whs} canManage={can('warehouse.manage')} canMove={canMove} />}
       {tab === 'saldos' && <>

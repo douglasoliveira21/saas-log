@@ -301,7 +301,7 @@ export class StockService {
   // ───────────── consultas ─────────────
 
   /** Visão por produto com totais e disponibilidade calculada (filtros: busca, abaixo do mínimo, zerados). */
-  async overview(ctx: AuthContext, q: { search?: string; status?: 'below_min' | 'out'; limit?: number; offset?: number }) {
+  async overview(ctx: AuthContext, q: { search?: string; status?: 'below_min' | 'out'; warehouseId?: string; limit?: number; offset?: number }) {
     const like = q.search ? `%${q.search.replace(/[%_\\]/g, '\\$&')}%` : null;
     const rows = await this.prisma.withContext(ctx, (tx) =>
       tx.$queryRaw<{ id: string; sku: string; name: string; min_stock: number; on_hand: number; reserved: number; blocked: number; cost: string | null; total_count: number }[]>`
@@ -310,7 +310,8 @@ export class StockService {
                count(*) OVER()::int AS total_count
         FROM products p
         LEFT JOIN (SELECT product_id, sum(on_hand) on_hand, sum(reserved) reserved, sum(blocked) blocked
-                   FROM stock_balances GROUP BY product_id) b ON b.product_id = p.id
+                   FROM stock_balances WHERE (${q.warehouseId ?? null}::uuid IS NULL OR warehouse_id = ${q.warehouseId ?? null}::uuid)
+                   GROUP BY product_id) b ON b.product_id = p.id
         WHERE p.tenant_id = ${ctx.tenantId}::uuid AND p.active AND p.kind = 'PHYSICAL'
           AND (${like}::text IS NULL OR p.sku ILIKE ${like} OR p.name ILIKE ${like} OR p.barcode ILIKE ${like})
           AND (${q.status ?? null}::text IS NULL

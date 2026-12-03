@@ -58,6 +58,7 @@ class ReserveDto {
   @IsString() @IsNotEmpty() @MaxLength(100) idempotencyKey: string;
 }
 class OverviewQuery {
+  @IsOptional() @IsUUID() warehouseId?: string;
   @IsOptional() @IsString() @MaxLength(100) search?: string;
   @IsOptional() @IsIn(['below_min', 'out']) status?: 'below_min' | 'out';
   @IsOptional() @Type(() => Number) @IsInt() @Min(1) @Max(200) limit?: number;
