@@ -3,6 +3,8 @@
  *
  *   npx tsx scripts/sales-cleanup-delete.ts            (SIMULA: não apaga nada)
  *   npx tsx scripts/sales-cleanup-delete.ts --apply    (apaga)
+ *   ... --keep-notes     (apaga também pedidos com nota em produção cancelada/não autorizada: a nota e o XML
+ *                         continuam no Fiscal, apenas desvinculados do pedido)
  *
  * Variáveis opcionais: ORDERS (padrão "1-12,14,16"); MIGRATION_TENANT (padrão GEBER).
  * Um pedido é PULADO se tiver nota em produção, boleto/Pix ativo, dinheiro baixado, negociação, crédito de cliente,
@@ -15,6 +17,9 @@ import { loadEnv } from '../src/config/app.config';
 loadEnv();
 
 const apply = process.argv.includes('--apply');
+const keepNotes = process.argv.includes('--keep-notes');
+// nota autorizada e não cancelada, ou ainda em transmissão, sempre segura o pedido
+const SETTLED = ['CANCELLED', 'REJECTED', 'READY_TO_TRANSMIT', 'PENDING_VALIDATION', 'DRAFT'];
 const numbers = (process.env.ORDERS ?? '1-12,14,16').split(',').flatMap((part) => {
   const m = /^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(part);
   if (!m) throw new Error(`ORDERS inválido: "${part}". Use, por exemplo, 1-12,14,16.`);
@@ -41,14 +46,18 @@ async function main() {
       });
       const deleted: number[] = [];
       const skipped: string[] = [];
+      const preserved: string[] = [];
 
       for (const o of orders) {
         const titles = await tx.financialTitle.findMany({ where: { tenantId, origin: 'SALES_ORDER', originRef: { startsWith: `${o.id}:` } }, select: { id: true, status: true } });
         const titleIds = titles.map((t) => t.id);
         const returnIds = o.returns.map((r) => r.id);
-        const docIds = o.fiscalDocuments.map((d) => d.id);
+        const kept = o.fiscalDocuments.filter((d) => d.environment !== 'HOMOLOGACAO'); // guarda obrigatória: nunca apagadas
+        const keptIds = kept.map((d) => d.id);
+        const docIds = o.fiscalDocuments.filter((d) => d.environment === 'HOMOLOGACAO').map((d) => d.id);
         const why = [
-          o.fiscalDocuments.some((d) => d.environment !== 'HOMOLOGACAO') && 'tem nota em produção ou sem ambiente definido',
+          !keepNotes && kept.length > 0 && 'tem nota em produção ou sem ambiente definido (use --keep-notes)',
+          kept.some((d) => !SETTLED.includes(d.status)) && 'tem nota em produção autorizada ou em transmissão: cancele a nota antes',
           !['CANCELLED', 'CLOSED', 'DRAFT'].includes(o.status) && `pedido em andamento (${o.status})`,
           titles.some((t) => t.status !== 'CANCELLED') && 'tem conta a receber não cancelada',
           (await tx.bankCharge.count({ where: { tenantId, titleId: { in: titleIds }, status: { notIn: ['CANCELLED', 'FAILED'] } } })) > 0 && 'tem boleto/Pix ativo: cancele a cobrança antes',
@@ -60,6 +69,7 @@ async function main() {
         ].filter(Boolean);
         if (why.length) { skipped.push(`#${o.number}: ${why.join('; ')}`); continue; }
         deleted.push(o.number);
+        for (const d of kept) preserved.push(`#${o.number}: ${d.model === '65' ? 'NFC-e' : 'NF-e'} ${d.number ?? 's/nº'} série ${d.series ?? '-'} (${d.status})`);
         if (!apply) continue;
 
         const stopIds = o.deliveryStops.map((s) => s.id);
@@ -73,6 +83,7 @@ async function main() {
         await tx.fiscalXmlFile.deleteMany({ where: { tenantId, documentId: { in: docIds } } });
         await tx.fiscalDocumentItem.deleteMany({ where: { tenantId, documentId: { in: docIds } } });
         await tx.fiscalDocument.deleteMany({ where: { tenantId, id: { in: docIds } } });
+        await tx.fiscalDocument.updateMany({ where: { tenantId, id: { in: keptIds } }, data: { salesOrderId: null, returnId: null } });
         await tx.bankCharge.deleteMany({ where: { tenantId, titleId: { in: titleIds } } });
         await tx.titleBoletoFile.deleteMany({ where: { tenantId, titleId: { in: titleIds } } });
         await tx.financialTitle.deleteMany({ where: { tenantId, id: { in: titleIds } } });
@@ -81,11 +92,12 @@ async function main() {
         await tx.returnRequest.deleteMany({ where: { tenantId, orderId: o.id } });
         await tx.salesOrderItem.deleteMany({ where: { tenantId, orderId: o.id } });
         await tx.salesOrder.delete({ where: { id: o.id } });
-        await tx.auditLog.create({ data: { tenantId, action: 'sales_order.test_data_deleted', entity: 'sales_order', entityId: o.id, metadata: { number: o.number, status: o.status, total: o.total.toString() } } });
+        await tx.auditLog.create({ data: { tenantId, action: 'sales_order.test_data_deleted', entity: 'sales_order', entityId: o.id, metadata: { number: o.number, status: o.status, total: o.total.toString(), keptFiscalDocumentIds: keptIds } } });
       }
 
       console.log(apply ? `APAGADO — ${tenants[0].name}` : `SIMULAÇÃO (nada foi apagado; use --apply) — ${tenants[0].name}`);
       console.log(`${apply ? 'Pedidos apagados' : 'Pedidos que seriam apagados'} (${deleted.length}): ${deleted.map((n) => `#${n}`).join(', ') || 'nenhum'}`);
+      if (preserved.length) console.log(`Notas de produção que continuam guardadas no Fiscal (${preserved.length}):\n  ${preserved.join('\n  ')}`);
       console.log(`Pulados (${skipped.length}):${skipped.length ? `\n  ${skipped.join('\n  ')}` : ' nenhum'}`);
     }, { timeout: 120_000 });
   } finally {
