@@ -25,14 +25,15 @@ export class PrismaService extends PrismaClient implements OnModuleInit, OnModul
    * app.tenant_id / app.user_id (válidos só nela) e executa `fn`. Fora daqui, consultas
    * a tabelas com RLS retornam vazio — falha segura.
    * Nunca chame APIs externas dentro de `fn` (transação aberta).
+   * `timeoutMs` só deve passar do padrão em operações em lote legitimamente demoradas.
    */
-  async withContext<T>(ctx: DbContext, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  async withContext<T>(ctx: DbContext, fn: (tx: Prisma.TransactionClient) => Promise<T>, timeoutMs = 15000): Promise<T> {
     return this.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT set_config('app.tenant_id', ${ctx.tenantId ?? ''}, true), set_config('app.user_id', ${ctx.userId ?? ''}, true)`;
         return fn(tx);
       },
-      { timeout: 15000, maxWait: 5000 },
+      { timeout: timeoutMs, maxWait: 5000 },
     );
   }
 }

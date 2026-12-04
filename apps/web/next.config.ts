@@ -8,7 +8,11 @@ const STATIC_CACHE = 'public, max-age=86400, stale-while-revalidate=604800';
 const config: NextConfig = {
   compress: true, // Gzip/Brotli das páginas e scripts
   poweredByHeader: false,
-  experimental: { optimizePackageImports: ['lucide-react'] }, // carrega só os ícones usados
+  experimental: {
+    optimizePackageImports: ['lucide-react'], // carrega só os ícones usados
+    // o proxy de /api desiste em 30 s por padrão; preparar dezenas de cupons NFC-e pode levar até 120 s no backend
+    proxyTimeout: 130_000,
+  },
   // O navegador fala só com a origem do web; o proxy encaminha /api ao backend (cookies same-origin).
   async rewrites() {
     return [{ source: '/api/:path*', destination: `${apiUrl}/api/:path*` }];

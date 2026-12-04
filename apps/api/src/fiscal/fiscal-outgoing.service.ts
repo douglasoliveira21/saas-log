@@ -27,6 +27,10 @@ const OPEN_FOR_EDIT = ['PENDING_VALIDATION', 'READY_TO_TRANSMIT', 'REJECTED'];
  * NÃO gera XML, NÃO assina e NÃO transmite por conta própria: isso depende do provedor/biblioteca (pendente) e do certificado.
  * O que existe aqui garante que, quando houver provedor, nada seja emitido em duplicidade nem marcado como autorizado sem confirmação.
  */
+/** Um pedido grande em NFC-e vira dezenas de cupons, cada um montado e validado na mesma transação: o limite padrão (15 s) não basta.
+ *  O proxy do web (next.config.ts, `proxyTimeout`) precisa esperar mais do que isto. */
+const PREPARE_TIMEOUT_MS = 120_000;
+
 /**
  * Inscrição estadual de contribuinte, ou null. Sem número (vazio, "ISENTO") o destinatário vai como não contribuinte (9):
  * o indicador 2 ("contribuinte isento") é recusado por várias SEFAZ (rejeição 805).
@@ -139,6 +143,8 @@ export class FiscalOutgoingService implements OnModuleInit {
       }
 
       const docs: { id: string; status: string; issues?: Issue[] }[] = [];
+      // certificado, CSC e provedor são os mesmos em todos os cupons: abrir o certificado é caro, então só uma vez
+      const pc = await this.pctx.resolve(tx, ctx.tenantId!, est.id, model, (cfg.environment as FiscalEnvironment) ?? 'HOMOLOGACAO');
       for (const [gi, g] of groups.entries()) {
         const products = g.items.reduce((s, x) => s + x.totalCents, 0);
         const doc = await tx.fiscalDocument.create({
@@ -158,12 +164,12 @@ export class FiscalOutgoingService implements OnModuleInit {
             };
           }),
         });
-        const res = await this.evaluate(tx, ctx, doc.id);
+        const res = await this.evaluate(tx, ctx, doc.id, pc);
         docs.push({ id: doc.id, status: res.status, issues: res.issues });
       }
       await this.audit.record(tx, ctx, { action: 'fiscal.outgoing_prepared', entity: 'fiscal_document', entityId: docs[0].id, metadata: { salesOrderId: order.id, parts: docs.length, documentIds: docs.map((d) => d.id), status: docs[0].status } });
       return { id: docs[0].id, ids: docs.map((d) => d.id), existing: false, status: docs[0].status, issues: docs[0].issues, parts: docs.length };
-    });
+    }, PREPARE_TIMEOUT_MS);
   }
 
   // ───────────── devolução de venda ─────────────
@@ -240,14 +246,14 @@ export class FiscalOutgoingService implements OnModuleInit {
   }
 
   /** Recalcula impostos (motor), confere dados do destinatário/emissor/certificado e define o status de validação. */
-  private async evaluate(tx: Tx, ctx: AuthContext, docId: string): Promise<{ status: string; issues: Issue[]; blocking: number }> {
+  private async evaluate(tx: Tx, ctx: AuthContext, docId: string, resolved?: ProviderCtx): Promise<{ status: string; issues: Issue[]; blocking: number }> {
     const doc = await tx.fiscalDocument.findFirstOrThrow({ where: { id: docId, tenantId: ctx.tenantId! }, include: { items: { include: { product: true }, orderBy: { line: 'asc' } }, salesOrder: { include: { customer: true } } } });
     const est = await tx.establishment.findFirstOrThrow({ where: { id: doc.establishmentId!, tenantId: ctx.tenantId! }, include: { company: true } });
     const cfg = await tx.fiscalConfiguration.findFirstOrThrow({ where: { tenantId: ctx.tenantId!, establishmentId: est.id } });
     const cust = doc.salesOrder!.customer;
     const model = doc.model as FiscalModel;
     const env = (cfg.environment as FiscalEnvironment) ?? 'HOMOLOGACAO';
-    const pc = await this.pctx.resolve(tx, ctx.tenantId!, est.id, model, env);
+    const pc = resolved ?? await this.pctx.resolve(tx, ctx.tenantId!, est.id, model, env);
     const numbering = this.numberingOf(pc);
     const issues: Issue[] = [];
     const add = (severity: Issue['severity'], code: string, message: string) => issues.push({ severity, code, message });

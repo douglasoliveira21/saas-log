@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import { PrismaClient } from '@prisma/client';
 import request from 'supertest';
 import { AppModule, configureApp } from '../src/app.module';
+import { ProviderContextService } from '../src/fiscal/fiscal-provider.router';
 
 const PASSWORD = 'Senha#Segura123';
 const H = { 'x-dh-csrf': '1' };
@@ -50,7 +51,10 @@ describe('NFC-e dividida pelo limite de valor do cupom', () => {
 
   it('pedido de R$ 400.000,00 em NFC-e vira 41 cupons, nenhum acima de R$ 9.999,00, somando exatamente o pedido', async () => {
     const o = await confirmedOrder(40000, 10); // 40.000 × R$ 10,00
+    const resolve = jest.spyOn(app.get(ProviderContextService), 'resolve');
     const r = (await owner.post('/api/fiscal/outgoing/prepare').set(H).send({ salesOrderId: o }).expect(200)).body;
+    expect(resolve).toHaveBeenCalledTimes(1); // certificado aberto uma vez só, não uma por cupom
+    resolve.mockRestore();
     expect(r.parts).toBe(41);
     expect(r.ids).toHaveLength(41);
     const docs = await docsOf(o);
