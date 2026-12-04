@@ -596,17 +596,21 @@ export class SalesService {
         if (ok !== null && ok < i.quantity) throw new ConflictException(`${i.product.sku}: só há ${ok} unidade(s) em lotes com pelo menos ${minDays} dia(s) de validade, que este cliente exige.`);
       }
     }
+    const cfg = await this.settings.load(tx, { tenantId: ctx.tenantId });
+    // venda sem estoque: liberada por padrão (Configurações); pedido de marketplace sempre exige saldo
+    const allowNegative = order.channel !== 'MARKETPLACE' && cfg['sales.allowNegativeStock'];
+    const negativeStock: string[] = [];
     for (const i of order.items) {
       const res = await this.stock
-        .reserveTx(tx, ctx, { productId: i.productId, warehouseId: order.warehouseId, quantity: i.quantity, reference: `pedido:${order.number}`, idempotencyKey: `order:${order.id}:${i.productId}` })
+        .reserveTx(tx, ctx, { productId: i.productId, warehouseId: order.warehouseId, quantity: i.quantity, reference: `pedido:${order.number}`, idempotencyKey: `order:${order.id}:${i.productId}` }, { allowNegative })
         .catch((e) => {
           if (e instanceof ConflictException) throw new ConflictException(`Estoque insuficiente para ${i.product.sku} no depósito do pedido.`);
           throw e;
         });
+      if (res.negative) negativeStock.push(i.product.sku);
       await tx.salesOrderItem.update({ where: { id: i.id }, data: { reservationId: res.reservation.id } });
     }
     const now = new Date();
-    const cfg = await this.settings.load(tx, { tenantId: ctx.tenantId });
     const cut = order.channel !== 'MARKETPLACE' && cfg['sales.cutoffTime'] ? computeDispatch(now, cfg['sales.cutoffTime'], cfg['sales.cutoffBusinessDaysOnly']) : null;
     const profile = (await purchaseProfiles(tx, ctx.tenantId!, [order.customerId], cfg['customers.inactiveAfterDays'], { now, excludeOrderId: order.id })).get(order.customerId);
     await tx.salesOrder.update({
@@ -618,7 +622,7 @@ export class SalesService {
       tx, ctx, { id: order.id, salespersonId: order.salespersonId, customerId: order.customerId, channel: order.channel },
       order.items.map((i) => ({ id: i.id, productId: i.productId, quantity: i.quantity, total: i.total, categoryId: i.product.categoryId })),
     );
-    await this.audit.record(tx, ctx, { action: 'sales.confirmed', entity: 'sales_order', entityId: order.id, metadata: { number: order.number, commissionEntries: n } });
+    await this.audit.record(tx, ctx, { action: 'sales.confirmed', entity: 'sales_order', entityId: order.id, metadata: { number: order.number, commissionEntries: n, ...(negativeStock.length ? { negativeStock } : {}) } });
     await this.notifications.onOrderStatus(tx, ctx.tenantId!, order.id, 'CONFIRMED');
   }
 

@@ -83,7 +83,7 @@ export class StockService {
       const cur = await tx.stockBalance.findFirstOrThrow({ where: { tenantId: ctx.tenantId!, productId: dto.productId, warehouseId: dto.warehouseId } });
       const delta = dto.newOnHand - cur.onHand;
       if (delta === 0) throw new BadRequestException('A quantidade informada é igual ao saldo atual.');
-      if (dto.newOnHand < cur.reserved + cur.blocked) {
+      if (delta < 0 && dto.newOnHand < cur.reserved + cur.blocked) {
         throw new ConflictException(`Não é possível ficar com ${dto.newOnHand}: há ${cur.reserved} reservado(s) e ${cur.blocked} bloqueado(s). Libere as reservas/bloqueios antes.`);
       }
       const movement = await this.applyMovement(tx, ctx, { productId: dto.productId, warehouseId: dto.warehouseId, type: 'ADJUSTMENT', quantity: delta, reason: dto.reason.trim(), idempotencyKey: dto.idempotencyKey, lotCode: dto.lotCode, expiresAt: dto.expiresAt, lotId: dto.lotId, locationCode: dto.locationCode });
@@ -142,7 +142,7 @@ export class StockService {
       const rows = await tx.$queryRaw<{ blocked: number }[]>`
         UPDATE stock_balances SET blocked = blocked + ${dto.quantity}, updated_at = now()
         WHERE tenant_id = ${ctx.tenantId}::uuid AND product_id = ${dto.productId}::uuid AND warehouse_id = ${dto.warehouseId}::uuid
-          AND blocked + ${dto.quantity} >= 0 AND on_hand - reserved - blocked - ${dto.quantity} >= 0
+          AND blocked + ${dto.quantity} >= 0 AND (${dto.quantity}::int < 0 OR on_hand - reserved - blocked - ${dto.quantity} >= 0)
         RETURNING blocked`;
       if (!rows.length) throw new ConflictException('Quantidade indisponível para bloquear (ou desbloqueio maior que o bloqueado).');
       await this.audit.record(tx, ctx, { action: dto.quantity > 0 ? 'stock.blocked' : 'stock.unblocked', entity: 'product', entityId: dto.productId, metadata: { ...dto } });
@@ -162,22 +162,29 @@ export class StockService {
     }
   }
 
-  /** Reserva dentro da transação do chamador (usado pela confirmação de pedidos). */
-  async reserveTx(tx: Tx, ctx: AuthContext, dto: { productId: string; warehouseId: string; quantity: number; reference?: string; idempotencyKey: string }) {
+  /**
+   * Reserva dentro da transação do chamador (usado pela confirmação de pedidos).
+   * `allowNegative`: aceita reservar além do disponível (venda sem estoque); produto com controle de lote continua exigindo saldo.
+   */
+  async reserveTx(tx: Tx, ctx: AuthContext, dto: { productId: string; warehouseId: string; quantity: number; reference?: string; idempotencyKey: string }, opts: { allowNegative?: boolean } = {}) {
     const existing = await tx.stockReservation.findUnique({ where: { tenantId_idempotencyKey: { tenantId: ctx.tenantId!, idempotencyKey: dto.idempotencyKey } } });
-    if (existing) return { reservation: existing, replayed: true };
+    if (existing) return { reservation: existing, replayed: true, negative: false };
     await this.assertProductAndWarehouse(tx, ctx, dto.productId, dto.warehouseId);
     await this.ensureBalance(tx, ctx, dto.productId, dto.warehouseId);
-    const rows = await tx.$queryRaw<unknown[]>`
+    const allow = !!opts.allowNegative && !(await tx.product.findFirst({ where: { id: dto.productId, tenantId: ctx.tenantId! }, select: { trackLots: true } }))?.trackLots;
+    // o banco só deixa o disponível ficar negativo quando a transação declara a autorização (gatilho stock_guard_negative)
+    if (allow) await tx.$executeRaw`SELECT set_config('app.allow_negative_stock', 'on', true)`;
+    const rows = await tx.$queryRaw<{ available: number }[]>`
       UPDATE stock_balances SET reserved = reserved + ${dto.quantity}, updated_at = now()
       WHERE tenant_id = ${ctx.tenantId}::uuid AND product_id = ${dto.productId}::uuid AND warehouse_id = ${dto.warehouseId}::uuid
-        AND on_hand - reserved - blocked >= ${dto.quantity}
-      RETURNING reserved`;
+        AND (${allow}::boolean OR on_hand - reserved - blocked >= ${dto.quantity})
+      RETURNING on_hand - reserved - blocked AS available`;
+    if (allow) await tx.$executeRaw`SELECT set_config('app.allow_negative_stock', '', true)`;
     if (!rows.length) throw new ConflictException('Estoque disponível insuficiente para reservar.');
     const reservation = await tx.stockReservation.create({
       data: { tenantId: ctx.tenantId!, productId: dto.productId, warehouseId: dto.warehouseId, quantity: dto.quantity, reference: dto.reference, idempotencyKey: dto.idempotencyKey, createdById: ctx.userId },
     });
-    return { reservation, replayed: false };
+    return { reservation, replayed: false, negative: rows[0].available < 0 };
   }
 
   async release(ctx: AuthContext, id: string) {
@@ -232,7 +239,10 @@ export class StockService {
 
   // ───────────── núcleo ─────────────
 
-  /** Aplica um movimento dentro da transação do chamador. Falha com 409 se o disponível ficaria negativo. */
+  /**
+   * Aplica um movimento dentro da transação do chamador. Saída que deixaria o disponível negativo falha com 409;
+   * entrada é sempre aceita (inclusive para repor um saldo negativo por venda sem estoque).
+   */
   async applyMovement(tx: Tx, ctx: AuthContext, m: MovementInput): Promise<StockMovement> {
     await this.assertProductAndWarehouse(tx, ctx, m.productId, m.warehouseId);
     await this.ensureBalance(tx, ctx, m.productId, m.warehouseId);
@@ -241,7 +251,7 @@ export class StockService {
     const rows = await tx.$queryRaw<{ on_hand: number }[]>`
       UPDATE stock_balances SET on_hand = on_hand + ${m.quantity}, updated_at = now()
       WHERE tenant_id = ${ctx.tenantId}::uuid AND product_id = ${m.productId}::uuid AND warehouse_id = ${m.warehouseId}::uuid
-        AND on_hand + ${m.quantity} - reserved - blocked >= 0
+        AND (${m.quantity}::int > 0 OR on_hand + ${m.quantity} - reserved - blocked >= 0)
       RETURNING on_hand`;
     if (!rows.length) throw new ConflictException('Estoque disponível insuficiente para esta operação.');
     const after = rows[0].on_hand;

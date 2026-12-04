@@ -70,7 +70,9 @@ export class WarehouseService {
       let legacy = 0;
       if (enabled) {
         await tx.$queryRaw`SELECT 1 FROM stock_balances WHERE tenant_id = ${ctx.tenantId}::uuid AND product_id = ${productId}::uuid FOR UPDATE`;
-        const bals = await tx.stockBalance.findMany({ where: { tenantId: ctx.tenantId!, productId, onHand: { gt: 0 } } });
+        const all = await tx.stockBalance.findMany({ where: { tenantId: ctx.tenantId!, productId } });
+        if (all.some((b) => b.onHand - b.reserved - b.blocked < 0)) throw new ConflictException('Este produto está com saldo negativo (vendido sem estoque): dê entrada antes de ligar o controle de lote.');
+        const bals = all.filter((b) => b.onHand > 0);
         for (const b of bals) { await tx.stockLot.create({ data: { tenantId: ctx.tenantId!, productId, warehouseId: b.warehouseId, code: 'LEGADO', onHand: b.onHand } }); legacy++; }
       } else {
         const left = await tx.stockLot.aggregate({ where: { tenantId: ctx.tenantId!, productId }, _sum: { onHand: true } });

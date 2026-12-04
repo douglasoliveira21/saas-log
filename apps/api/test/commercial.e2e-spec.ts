@@ -111,6 +111,7 @@ describe('Fase 3 — compras, vendas, devoluções e comissões', () => {
     });
 
     it('estoque insuficiente recusa a confirmação e não deixa reservas parciais', async () => {
+      await A.owner.put('/api/settings').set(H).send({ 'sales.allowNegativeStock': false }).expect(200); // venda sem estoque é liberada por padrão
       const ok = await product(A); const scarce = await product(A);
       await stock(A, ok, 10); await stock(A, scarce, 1);
       const o = await order(A, A.owner, [{ productId: ok, quantity: 2 }, { productId: scarce, quantity: 5 }]);
@@ -121,6 +122,7 @@ describe('Fase 3 — compras, vendas, devoluções e comissões', () => {
     });
 
     it('dois pedidos concorrentes pela última unidade: apenas um é confirmado', async () => {
+      await A.owner.put('/api/settings').set(H).send({ 'sales.allowNegativeStock': false }).expect(200); // venda sem estoque é liberada por padrão
       const p = await product(A);
       await stock(A, p, 5);
       const [o1, o2] = await Promise.all([order(A, A.owner, [{ productId: p, quantity: 5 }]), order(A, A.owner, [{ productId: p, quantity: 5 }])]);

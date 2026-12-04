@@ -27,6 +27,8 @@ export interface TenantSettings {
   'warehouse.requireCheck': boolean;
   /** Validade mínima (dias) dos lotes enviados a pedidos de marketplace; 0 = qualquer lote dentro da validade. */
   'lots.marketplaceMinShelfLifeDays': number;
+  /** Permite confirmar pedido sem estoque suficiente (o saldo fica negativo). Não vale para marketplace nem produto com lote. */
+  'sales.allowNegativeStock': boolean;
 }
 
 /** Valores padrão documentados em docs/COMMERCIAL.md. "Recebimento confirmado"/"faturada" dependem de Financeiro/Fiscal. */
@@ -44,6 +46,7 @@ export const DEFAULT_SETTINGS: TenantSettings = {
   'fiscal.nfceMaxValue': 9999,
   'warehouse.requireCheck': false,
   'lots.marketplaceMinShelfLifeDays': 0,
+  'sales.allowNegativeStock': true,
 };
 
 function validate(key: string, value: unknown): unknown {
@@ -85,6 +88,9 @@ function validate(key: string, value: unknown): unknown {
     case 'warehouse.requireCheck':
       if (typeof value === 'boolean') return value;
       throw new BadRequestException('Informe se a conferência é obrigatória (sim/não).');
+    case 'sales.allowNegativeStock':
+      if (typeof value === 'boolean') return value;
+      throw new BadRequestException('Informe se a venda com estoque negativo é permitida (sim/não).');
     default:
       throw new BadRequestException(`Configuração desconhecida: ${key}`);
   }

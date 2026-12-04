@@ -7,7 +7,7 @@ import { PaymentTermsSection } from '@/components/payment-terms';
 import { DueRulesSection } from '@/components/due-rules';
 import { useSession } from '@/lib/session';
 
-interface Settings { 'commission.event': string; 'sales.maxDiscountPct': number; 'purchases.approvalLimit': number; 'sales.cutoffTime': string; 'sales.cutoffBusinessDaysOnly': boolean; 'customers.inactiveAfterDays': number; 'fiscal.nfceMaxValue': number; 'warehouse.requireCheck': boolean; 'lots.marketplaceMinShelfLifeDays': number }
+interface Settings { 'commission.event': string; 'sales.maxDiscountPct': number; 'purchases.approvalLimit': number; 'sales.cutoffTime': string; 'sales.cutoffBusinessDaysOnly': boolean; 'customers.inactiveAfterDays': number; 'fiscal.nfceMaxValue': number; 'warehouse.requireCheck': boolean; 'lots.marketplaceMinShelfLifeDays': number; 'sales.allowNegativeStock': boolean }
 
 export default function ConfiguracoesPage() {
   const { can } = useSession();
@@ -22,6 +22,7 @@ export default function ConfiguracoesPage() {
     const f = new FormData(e.currentTarget);
     try {
       setS(await api<Settings>('/settings', 'PUT', {
+        ...(can('company.manage') ? { 'sales.allowNegativeStock': f.get('negstock') === 'on' } : {}),
         'commission.event': f.get('event'),
         'sales.maxDiscountPct': Number(String(f.get('disc')).replace(',', '.')),
         'purchases.approvalLimit': Number(String(f.get('limit')).replace(',', '.')),
@@ -67,6 +68,9 @@ export default function ConfiguracoesPage() {
           <div className="field"><label className="policy-check"><input type="checkbox" name="reqcheck" defaultChecked={s['warehouse.requireCheck']} />Exigir conferência por código de barras (sem divergência) antes de marcar o pedido como embalado</label></div>
           <div className="field"><label htmlFor="mkshelf">Validade mínima dos lotes em pedidos de marketplace (dias)</label><input id="mkshelf" name="mkshelf" inputMode="numeric" defaultValue={s['lots.marketplaceMinShelfLifeDays']} className="policy-control-compact" /><p className="muted">Marketplace não deixa escolher o lote: o sistema pula os que têm menos dias de validade que isso. 0 = qualquer lote dentro da validade.</p></div>
           </fieldset>
+          {can('company.manage') && <fieldset className="policy-group"><legend>Venda sem estoque</legend>
+          <div className="field"><label className="policy-check"><input type="checkbox" name="negstock" defaultChecked={s['sales.allowNegativeStock']} />Permitir venda com estoque negativo (vale para todos os usuários)</label><p className="muted">Ligado, o pedido é confirmado mesmo sem saldo e o estoque fica negativo até a próxima entrada. Desligado, a confirmação é recusada. Pedidos de marketplace e produtos com controle de lote sempre exigem saldo. Somente o administrador vê e altera esta opção.</p></div>
+          </fieldset>}
           <fieldset className="policy-group"><legend>Cupom fiscal (NFC-e)</legend>
           <div className="field"><label htmlFor="nfcemax">Valor máximo de cada cupom (R$)</label><input id="nfcemax" name="nfcemax" inputMode="decimal" defaultValue={String(s['fiscal.nfceMaxValue']).replace('.', ',')} className="policy-control-compact" /><p className="muted">Pedido em NFC-e acima desse valor é dividido automaticamente em vários cupons, cada um até o limite (ex.: R$ 400.000,00 com limite de R$ 9.999,00 vira 41 cupons). Uma unidade nunca é partida, então um cupom pode fechar um pouco abaixo do limite. Use <strong>0</strong> para não dividir. Não vale para NF-e.</p></div>
           </fieldset>
