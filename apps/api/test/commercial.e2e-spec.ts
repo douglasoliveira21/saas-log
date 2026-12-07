@@ -110,6 +110,21 @@ describe('Fase 3 — compras, vendas, devoluções e comissões', () => {
       await A.owner.put(`/api/sales/orders/${o.id}`).set(H).send({ customerId: A.customer, warehouseId: A.wh, items: [{ productId: p1, quantity: 1 }] }).expect(409);
     });
 
+    it('marca de impressão: registra, conta, desmarca e aparece na lista; outra empresa não enxerga', async () => {
+      const p = await product(A, { suggestedPrice: 10 });
+      const o = await order(A, A.owner, [{ productId: p, quantity: 1 }]);
+      const row = async () => ((await A.owner.get('/api/sales/orders?limit=200').expect(200)).body.items as any[]).find((x) => x.id === o.id);
+      expect(await row()).toMatchObject({ printedAt: null, printCount: 0, fiscalDocuments: [] });
+      await A.owner.post('/api/sales/orders/printed').set(H).send({ ids: [o.id] }).expect(200);
+      await A.owner.post('/api/sales/orders/printed').set(H).send({ ids: [o.id] }).expect(200);
+      const printed = await row();
+      expect(printed.printedAt).toBeTruthy();
+      expect(printed.printCount).toBe(2);
+      await A.owner.post('/api/sales/orders/printed').set(H).send({ ids: [o.id], printed: false }).expect(200);
+      expect(await row()).toMatchObject({ printedAt: null, printCount: 2 });
+      await B.owner.post('/api/sales/orders/printed').set(H).send({ ids: [o.id] }).expect(404);
+    });
+
     it('estoque insuficiente recusa a confirmação e não deixa reservas parciais', async () => {
       await A.owner.put('/api/settings').set(H).send({ 'sales.allowNegativeStock': false }).expect(200); // venda sem estoque é liberada por padrão
       const ok = await product(A); const scarce = await product(A);

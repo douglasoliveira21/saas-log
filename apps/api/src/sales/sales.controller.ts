@@ -40,6 +40,10 @@ class OrderDto {
   @IsOptional() @IsString() @MaxLength(1000) notes?: string;
   @IsArray() @ArrayMinSize(1) @ArrayMaxSize(500) @ValidateNested({ each: true }) @Type(() => OrderItemDto) items: OrderItemDto[];
 }
+class PrintedDto {
+  @IsArray() @ArrayMinSize(1) @ArrayMaxSize(100) @IsUUID('all', { each: true }) ids: string[];
+  @IsOptional() @IsBoolean() printed?: boolean;
+}
 class ListQuery {
   @IsOptional() @IsEnum(OrderStatus) status?: OrderStatus;
   @IsOptional() @IsIn(['draft', 'approval', 'warehouse', 'transit', 'done']) group?: string;
@@ -106,6 +110,10 @@ export class SalesController {
 
   @Get('sales/orders') @RequirePermissions('sales.view')
   list(@CurrentAuth() ctx: AuthContext, @Query() q: ListQuery) { return this.sales.list(ctx, q); }
+
+  /** Marca de impressão: quem pode ver e imprimir o pedido pode registrar que imprimiu (ou desmarcar). */
+  @Post('sales/orders/printed') @HttpCode(200) @RequirePermissions('sales.view')
+  printed(@CurrentAuth() ctx: AuthContext, @Body() dto: PrintedDto) { return this.sales.markPrinted(ctx, dto.ids, dto.printed ?? true); }
 
   @Get('sales/orders/:id') @RequirePermissions('sales.view')
   get(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string) { return this.sales.get(ctx, id); }

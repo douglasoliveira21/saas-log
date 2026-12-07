@@ -99,7 +99,12 @@ export class SalesService {
       const [items, total, byStatus] = await Promise.all([
         tx.salesOrder.findMany({
           where, orderBy: { number: 'desc' }, take: q.limit ?? 50, skip: q.offset ?? 0,
-          select: { id: true, number: true, status: true, channel: true, paymentMethod: true, total: true, createdAt: true, customerType: true, dispatchDate: true, dispatchDeferred: true, customer: { select: { name: true } }, salesperson: { select: { name: true } } },
+          select: {
+            id: true, number: true, status: true, channel: true, paymentMethod: true, total: true, createdAt: true, customerType: true, dispatchDate: true, dispatchDeferred: true, customer: { select: { name: true } }, salesperson: { select: { name: true } },
+            // o que já foi feito com o pedido, para a lista: impressão e nota autorizada
+            fiscalDocType: true, printedAt: true, printCount: true,
+            fiscalDocuments: { where: { direction: 'EXIT', purpose: 'NORMAL', status: 'AUTHORIZED' }, select: { model: true, number: true }, orderBy: { createdAt: 'asc' } },
+          },
         }),
         tx.salesOrder.count({ where }),
         tx.salesOrder.groupBy({ by: ['status'], where: base, _count: { _all: true } }),
@@ -107,6 +112,21 @@ export class SalesService {
       const statusCounts = Object.fromEntries(byStatus.map((x) => [x.status, x._count._all]));
       const summary = Object.fromEntries(Object.entries(groups).map(([key, statuses]) => [key, statuses.reduce((sum, status) => sum + (statusCounts[status] ?? 0), 0)]));
       return { total, items, summary };
+    });
+  }
+
+  /** Marca (ou desmarca) pedidos como impressos. Chamado depois de imprimir a venda ou o pacote; também pela marca manual na lista. */
+  markPrinted(ctx: AuthContext, ids: string[], printed: boolean) {
+    return this.prisma.withContext(ctx, async (tx) => {
+      const orders = await tx.salesOrder.findMany({ where: { id: { in: ids }, tenantId: ctx.tenantId!, AND: [await this.scope(tx, ctx)] }, select: { id: true } });
+      const found = orders.map((o) => o.id);
+      if (!found.length) throw new NotFoundException('Pedido não encontrado.');
+      await tx.salesOrder.updateMany({
+        where: { id: { in: found }, tenantId: ctx.tenantId! },
+        data: printed ? { printedAt: new Date(), printedById: ctx.userId, printCount: { increment: 1 } } : { printedAt: null, printedById: null },
+      });
+      for (const id of found) await this.audit.record(tx, ctx, { action: printed ? 'sales.order_printed' : 'sales.order_print_cleared', entity: 'sales_order', entityId: id });
+      return { updated: found.length, printed };
     });
   }
 

@@ -961,6 +961,10 @@ model SalesOrder {
   deliveredAt                 DateTime?             @map("delivered_at")
   cancelledAt                 DateTime?             @map("cancelled_at")
   fiscalCancellationStartedAt DateTime?             @map("fiscal_cancellation_started_at")
+  /// Impressão do pedido (venda ou pacote pedido+nota+boletos): última vez, por quem e quantas vezes. Desmarcável na lista.
+  printedAt                   DateTime?             @map("printed_at")
+  printedById                 String?               @map("printed_by_id") @db.Uuid
+  printCount                  Int                   @default(0) @map("print_count")
   createdAt                   DateTime              @default(now()) @map("created_at")
   updatedAt                   DateTime              @updatedAt @map("updated_at")
 
@@ -2241,14 +2245,14 @@ model Quote {
 }
 
 model QuoteItem {
-  id          String  @id @default(uuid()) @db.Uuid
-  tenantId    String  @map("tenant_id") @db.Uuid
-  quoteId     String  @map("quote_id") @db.Uuid
-  productId   String  @map("product_id") @db.Uuid
+  id          String   @id @default(uuid()) @db.Uuid
+  tenantId    String   @map("tenant_id") @db.Uuid
+  quoteId     String   @map("quote_id") @db.Uuid
+  productId   String   @map("product_id") @db.Uuid
   quantity    Int
-  unitPrice   Decimal @map("unit_price") @db.Decimal(14, 2)
-  discountPct Decimal @default(0) @map("discount_pct") @db.Decimal(5, 2)
-  total       Decimal @db.Decimal(14, 2)
+  unitPrice   Decimal  @map("unit_price") @db.Decimal(14, 2)
+  discountPct Decimal  @default(0) @map("discount_pct") @db.Decimal(5, 2)
+  total       Decimal  @db.Decimal(14, 2)
   sellMode    String   @default("UNIT") @map("sell_mode")
   packSize    Int?     @map("pack_size")
   packPrice   Decimal? @map("pack_price") @db.Decimal(14, 2)

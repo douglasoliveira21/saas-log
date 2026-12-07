@@ -22,7 +22,24 @@ const FISCAL_STATUS: Record<string, string> = { DRAFT: 'Em preparação', PENDIN
 import type { PaymentTerm } from '@/components/payment-terms';
 import { LegacyHistory } from '@/components/legacy-history';
 
-interface OrderRow { paymentMethod?: string | null; id: string; number: number; status: string; channel: string; total: string; createdAt: string; customerType?: PurchaseType | null; dispatchDate?: string | null; dispatchDeferred?: boolean; customer: { name: string }; salesperson: { name: string } | null }
+interface OrderRow { paymentMethod?: string | null; id: string; number: number; status: string; channel: string; total: string; createdAt: string; customerType?: PurchaseType | null; dispatchDate?: string | null; dispatchDeferred?: boolean; customer: { name: string }; salesperson: { name: string } | null; fiscalDocType?: string; printedAt?: string | null; printCount?: number; fiscalDocuments?: { model: string; number: number | null }[] }
+
+/** O que já foi feito com o pedido (nota autorizada, impressão), ao lado da situação. A marca de impresso pode ser ligada/desligada à mão. */
+function OrderMarks({ order, onToggle }: { order: OrderRow; onToggle: (printed: boolean) => void }) {
+  const notes = order.fiscalDocuments ?? [];
+  const printed = !!order.printedAt;
+  const when = order.printedAt ? new Date(order.printedAt).toLocaleString('pt-BR') : '';
+  return (
+    <div className="row" style={{ gap: 4, marginTop: 4, flexWrap: 'wrap' }}>
+      {notes.map((n, i) => <span key={i} className="badge ok" title="Nota fiscal autorizada">✓ {n.model === '65' ? 'NFC-e' : 'NF-e'}{n.number ? ` ${n.number}` : ''}</span>)}
+      <button type="button" className={`badge ${printed ? 'ok' : ''}`} style={{ cursor: 'pointer', border: printed ? undefined : '1px dashed var(--border, #555)' }}
+        title={printed ? `Impresso em ${when}${(order.printCount ?? 0) > 1 ? ` · ${order.printCount} vezes` : ''}. Clique para desmarcar.` : 'Clique para marcar como impresso'}
+        aria-pressed={printed} onClick={() => onToggle(!printed)}>
+        {printed ? '✓ Impresso' : 'Não impresso'}
+      </button>
+    </div>
+  );
+}
 interface Detail extends OrderRow {
   paymentTermId?: string | null; paymentTermName?: string | null; paymentOffsets?: number[];
   priceTable?: string;
@@ -270,6 +287,10 @@ export default function VendasPage() {
       load();
     } finally { setBatchBusy(false); }
   }
+  /** Registra (ou desfaz) a marca de impressão dos pedidos e atualiza a lista. */
+  async function markPrinted(ids: string[], printed = true) {
+    try { await api('/sales/orders/printed', 'POST', { ids, printed }); load(); } catch (e) { setError((e as Error).message); }
+  }
   async function packagePrint(ids: string[]) {
     const f = await ui.form({ title: 'Imprimir documentos', message: 'Selecione os documentos. Notas precisam estar autorizadas; boletos precisam do PDF emitido pelo banco anexado à parcela.', confirmLabel: 'Preparar impressão', fields: [
       { name: 'orders', label: 'Pedidos de venda', type: 'select', defaultValue: 'yes', options: [{ value: 'yes', label: 'Incluir' }, { value: 'no', label: 'Não incluir' }] },
@@ -278,7 +299,7 @@ export default function VendasPage() {
     ] });
     if (!f) return;
     setBatchBusy(true);
-    try { const errors = await printPackage(ids, { orders: f.orders === 'yes', fiscal: f.fiscal === 'yes', boletos: f.boletos === 'yes' }); if (errors.length) setError(errors.join(' ')); } catch (e) { setError((e as Error).message); } finally { setBatchBusy(false); }
+    try { const errors = await printPackage(ids, { orders: f.orders === 'yes', fiscal: f.fiscal === 'yes', boletos: f.boletos === 'yes' }); if (errors.length) setError(errors.join(' ')); await markPrinted(ids); } catch (e) { setError((e as Error).message); } finally { setBatchBusy(false); }
   }
 
   return (
@@ -408,7 +429,7 @@ export default function VendasPage() {
         ))}
       </div>
 
-      {selected.length > 0 && <section className="card" style={{ marginBottom: 12 }}><div className="row"><strong>{selected.length} pedido(s) selecionado(s)</strong><button className="btn" disabled={batchBusy} onClick={() => packagePrint(selected)}>Imprimir selecionados</button>{can('fiscal.emit') && <><button className="btn" disabled={batchBusy} onClick={() => batchFiscal('PREPARE')}>Preparar notas</button><button className="btn primary" disabled={batchBusy} onClick={() => batchFiscal('TRANSMIT')}>Transmitir notas</button></>}<button className="btn" disabled={batchBusy} onClick={() => { setSelected([]); setBatchResults([]); }}>Limpar seleção</button>{batchBusy && <span role="status">Processando…</span>}</div>{batchResults.length > 0 && <ul>{batchResults.map(r => <li key={r.id}>{shown.find(o => o.id === r.id)?.number ? `Pedido #${shown.find(o => o.id === r.id)!.number}: ` : ''}{r.ok ? 'Concluído: ' : 'Erro: '}{r.message}</li>)}</ul>}</section>}
+      {selected.length > 0 && <section className="card" style={{ marginBottom: 12 }}><div className="row"><strong>{selected.length} pedido(s) selecionado(s)</strong><button className="btn" disabled={batchBusy} onClick={() => packagePrint(selected)}>Imprimir selecionados</button><button className="btn" disabled={batchBusy} onClick={() => markPrinted(selected)}>Marcar como impressos</button>{can('fiscal.emit') && <><button className="btn" disabled={batchBusy} onClick={() => batchFiscal('PREPARE')}>Preparar notas</button><button className="btn primary" disabled={batchBusy} onClick={() => batchFiscal('TRANSMIT')}>Transmitir notas</button></>}<button className="btn" disabled={batchBusy} onClick={() => { setSelected([]); setBatchResults([]); }}>Limpar seleção</button>{batchBusy && <span role="status">Processando…</span>}</div>{batchResults.length > 0 && <ul>{batchResults.map(r => <li key={r.id}>{shown.find(o => o.id === r.id)?.number ? `Pedido #${shown.find(o => o.id === r.id)!.number}: ` : ''}{r.ok ? 'Concluído: ' : 'Erro: '}{r.message}</li>)}</ul>}</section>}
       <section className="card" style={{ marginBottom: 16 }}>
         <div className="toolbar">
           <div className="search"><Search aria-hidden /><input aria-label="Buscar pedido" placeholder="Buscar por nº ou cliente…" value={q} onChange={(e) => { setQ(e.target.value); setPage(1); }} /></div>
@@ -433,7 +454,10 @@ export default function VendasPage() {
                     <tr key={o.id} style={detail?.id === o.id ? { background: 'var(--brand-soft)' } : undefined}>
                       <td><input type="checkbox" aria-label={`Selecionar pedido ${o.number}`} checked={selected.includes(o.id)} disabled={batchBusy || (!selected.includes(o.id) && selected.length >= 100)} onChange={e => setSelected(e.target.checked ? [...selected, o.id] : selected.filter(id => id !== o.id))} /></td><td><strong>#{o.number}</strong></td>
                       <td>{o.customer.name} <PurchaseBadge type={o.customerType} /><div className="muted" style={{ fontSize: '0.78rem' }}>{o.salesperson?.name ?? 'sem vendedor'}</div></td>
-                      <td><span className={`badge dot ${info?.tone ?? ''}`}>{ORDER_STATUS[o.status]}</span></td>
+                      <td>
+                        <span className={`badge dot ${info?.tone ?? ''}`}>{ORDER_STATUS[o.status]}</span>
+                        <OrderMarks order={o} onToggle={(printed) => void markPrinted([o.id], printed)} />
+                      </td>
                       <td className="hide-sm muted" style={{ fontSize: '0.82rem', maxWidth: 260 }}>{info?.short}</td>
                       <td className="num">{brl(o.total)}</td><td>{dateBr(o.createdAt)}</td>
                       <td><button className="btn sm" onClick={() => open(o.id)}>Abrir</button></td>
@@ -469,7 +493,7 @@ export default function VendasPage() {
                 </>}
                 {can('sales.create') && <button className="btn" onClick={async () => { try { const r = await api<{ id: string }>(`/sales/orders/${detail.id}/duplicate`, 'POST'); const copy = await api<Detail>(`/sales/orders/${r.id}`); setDetail(null); startForm(copy); load(); setOk('Pedido duplicado em rascunho. Escolha o pagamento e confirme.'); } catch (e) { setError((e as Error).message); } }}>Duplicar pedido</button>}
                 <button className="btn" disabled={batchBusy} onClick={() => packagePrint([detail.id])}>Imprimir pedido, nota e boletos</button>
-                <button className="btn" onClick={async () => { try { if (!(await printOrder(detail.id))) setError('Libere pop-ups para imprimir.'); } catch (e) { setError((e as Error).message); } }}><Printer aria-hidden />Imprimir venda</button>
+                <button className="btn" onClick={async () => { try { if (!(await printOrder(detail.id))) setError('Libere pop-ups para imprimir.'); else await markPrinted([detail.id]); } catch (e) { setError((e as Error).message); } }}><Printer aria-hidden />Imprimir venda</button>
                 {['DRAFT', 'PENDING_APPROVAL', 'CONFIRMED', 'PICKING', 'PACKED'].includes(detail.status) && can('sales.create') && <button className="btn" onClick={() => cancel(detail)}>Cancelar pedido</button>}
                 {['SHIPPED', 'DELIVERED', 'CLOSED'].includes(detail.status) && can('sales.return') && <button className="btn" onClick={() => doReturn(detail)}>Registrar devolução</button>}
               </div>
