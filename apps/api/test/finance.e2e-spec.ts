@@ -130,7 +130,7 @@ describe('Fase 7 — financeiro, conciliações, fluxo de caixa, DRE, relatório
       const [other] = await title(B, { direction: 'RECEIVABLE', amount: 10, dueDate: day(-1) });
       const before = await accountBalance(A);
 
-      await A.users.viewer.post('/api/finance/titles/settle-batch').set(H).send({ customerIds: [customer], accountId: A.account }).expect(403);
+      await A.users.salesperson.post('/api/finance/titles/settle-batch').set(H).send({ customerIds: [customer], accountId: A.account }).expect(403);
       const r = (await A.owner.post('/api/finance/titles/settle-batch').set(H).send({ customerIds: [customer], accountId: A.account, paidAt: day(0) }).expect(200)).body;
       expect(r).toMatchObject({ settled: 2, total: '100.00', failed: [] });
       expect(await accountBalance(A)).toBe(before + 100);
