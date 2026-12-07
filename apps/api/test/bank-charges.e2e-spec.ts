@@ -19,7 +19,7 @@ class MockSicoob {
   calls: { method: string; path: string; body: any; headers: IncomingMessage['headers'] }[] = [];
   boletoStatus = new Map<string, string>();
   pixStatus = new Map<string, { status: string; valor?: string }>();
-  failAuth = false; seq = 1000;
+  failAuth = false; seq = 1000; boletoWebhook = false;
   async start() {
     this.server = createServer((req, res) => {
       let raw = ''; req.on('data', (c) => (raw += c)); req.on('end', () => this.handle(req, res, raw));
@@ -49,7 +49,12 @@ class MockSicoob {
     if (req.method === 'GET' && u.pathname === '/cobranca/boletos/segunda-via') return this.json(res, 200, { resultado: { pdfBoleto: PDF.toString('base64') } });
     const baixa = /^\/cobranca\/boletos\/(\d+)\/baixar$/.exec(u.pathname);
     if (req.method === 'POST' && baixa) { this.boletoStatus.set(baixa[1], 'Baixado'); res.writeHead(204); return res.end(); }
-    if (req.method === 'POST' && u.pathname === '/cobranca/webhooks') return this.json(res, 201, { resultado: { idWebhook: 77 } });
+    if (req.method === 'POST' && u.pathname === '/cobranca/webhooks') {
+      // o Sicoob aceita um único aviso por cliente, tipo e período de movimento
+      if (this.boletoWebhook) return this.json(res, 400, { mensagens: [{ mensagem: 'Já existe um webhook cadastrado para o cliente 3700941, tipo de movimento e período de movimento informado.', codigo: '400' }] });
+      this.boletoWebhook = true;
+      return this.json(res, 201, { resultado: { idWebhook: 77 } });
+    }
     if (req.method === 'POST' && u.pathname === '/pix/cob') {
       const txid = `tx${++this.seq}`.padEnd(26, 'a'); this.pixStatus.set(txid, { status: 'ATIVA' });
       return this.json(res, 201, { txid, status: 'ATIVA', brcode: `00020126PIX${txid}`, valor: body.valor, chave: body.chave });
@@ -209,6 +214,11 @@ describe('Boleto e Pix pelo Sicoob: emissão, PDF, QR, baixa automática, cancel
     expect(w.body).toMatchObject({ codigoTipoMovimento: 7, codigoPeriodoMovimento: 1 });
     expect(w.body.url).toContain(`/api/bank-webhooks/sicoob/${tenantId}/${bankWebhookToken(tenantId)}`);
     expect(r.config.webhookRegisteredAt).toBeTruthy();
+
+    // cadastrar de novo: o Sicoob recusa (já existe) e o aviso já cadastrado por este sistema continua valendo
+    const again = (await owner.post('/api/finance/bank-integration/webhooks').set(H).expect(200)).body;
+    expect(again).toMatchObject({ boleto: 'ok', pix: 'ok' });
+    expect(again.config.webhookRegisteredAt).toBe(r.config.webhookRegisteredAt);
   });
 
   it('multa: até 10% (aviso em português), a mesma para CNPJ e CPF', async () => {

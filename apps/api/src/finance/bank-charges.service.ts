@@ -323,10 +323,19 @@ export class BankChargesService {
     const url = bankWebhookUrl(ctx.tenantId!);
     const out: { boleto: string; pix: string } = { boleto: 'ok', pix: 'ok' };
     let boletoId: string | null = null;
-    try { boletoId = await sicoob.registerBoletoWebhook(creds, url); } catch (e) { out.boleto = (e as Error).message; }
+    let boletoAlready = false;
+    try { boletoId = await sicoob.registerBoletoWebhook(creds, url); } catch (e) {
+      const msg = (e as Error).message;
+      // O Sicoob aceita um único aviso de boleto por cliente/tipo/período e recusa um segundo cadastro com 400.
+      // A URL é fixa por empresa, então se este sistema já tinha cadastrado o aviso, ele continua valendo.
+      if (/j[áa] existe um webhook cadastrado/i.test(msg)) {
+        if (row.webhookRegisteredAt) boletoAlready = true;
+        else out.boleto = 'o Sicoob já tem um aviso de pagamento de boleto cadastrado para esta conta, mas não por este sistema (por exemplo, por outro ERP). Peça ao Sicoob ou ao sistema anterior para removê-lo e cadastre de novo; até lá, a conferência a cada 10 minutos continua dando baixa nos boletos pagos.';
+      } else out.boleto = msg;
+    }
     if (row.pixKey) { try { await sicoob.registerPixWebhook(creds, row.pixKey, url); } catch (e) { out.pix = (e as Error).message; } } else out.pix = 'sem chave Pix configurada';
     const updated = await this.prisma.withContext(ctx, async (tx) => {
-      const u = await tx.bankIntegration.update({ where: { id: row.id }, data: { ...(out.boleto === 'ok' ? { webhookRegisteredAt: new Date(), boletoWebhookId: boletoId } : {}), ...(out.pix === 'ok' ? { pixWebhookAt: new Date() } : {}) } });
+      const u = await tx.bankIntegration.update({ where: { id: row.id }, data: { ...(out.boleto === 'ok' && !boletoAlready ? { webhookRegisteredAt: new Date(), boletoWebhookId: boletoId } : {}), ...(out.pix === 'ok' ? { pixWebhookAt: new Date() } : {}) } });
       await this.audit.record(tx, ctx, { action: 'finance.bank_webhooks_registered', entity: 'bank_integration', entityId: row.id, metadata: { boletoOk: out.boleto === 'ok', pixOk: out.pix === 'ok' } });
       return u;
     });
