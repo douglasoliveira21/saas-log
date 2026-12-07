@@ -145,6 +145,11 @@ describe('Boleto e Pix pelo Sicoob: emissão, PDF, QR, baixa automática, cancel
     expect(pdf.headers['content-type']).toBe('application/pdf'); expect(Buffer.from(pdf.body).toString()).toContain('%PDF');
     const qr = await owner.get(`/api/finance/charges/${c.id}/qr`).expect(200);
     expect(qr.headers['content-type']).toBe('image/png');
+    // dados para o boleto com comprovante de entrega (layout do Sicoob montado pelo sistema)
+    const pr = (await owner.get(`/api/finance/charges/${c.id}/print`).expect(200)).body;
+    expect(pr).toMatchObject({ ourNumber: c.ourNumber, digitableLine: c.digitableLine, barcode: c.barcode, amount: 150.5, hasPix: true, beneficiary: { code: '123456' }, payer: { document: '11222333000181', zipCode: expect.stringMatching(/30110/) } });
+    expect(pr.instructions).toEqual(['Após o vencimento cobrar multa de 2%', 'Após o vencimento cobrar juros de mora de 1% ao mês']);
+    await other.get(`/api/finance/charges/${c.id}/print`).expect(404);
     // e-mail ao cliente com o PDF
     await owner.post('/api/notifications/run').set(H).expect(200);
     const mail = Mailer.outbox.find((m) => m.to === `cli-${run}@teste.local` && m.subject.startsWith('Boleto'))!;
@@ -269,6 +274,9 @@ describe('Boleto e Pix pelo Sicoob: emissão, PDF, QR, baixa automática, cancel
     const pdf = await seller.get(`/api/sales/orders/${o}/charges/${after[0].id}/pdf`).expect(200);
     expect(pdf.headers['content-type']).toBe('application/pdf');
     await other.get(`/api/sales/orders/${o}/charges/${after[0].id}/pdf`).expect(404);
+    const pr = (await seller.get(`/api/sales/orders/${o}/charges/${after[0].id}/print`).expect(200)).body;
+    expect(pr).toMatchObject({ installment: '1/2', digitableLine: after[0].digitableLine }); expect(typeof pr.orderNumber).toBe('number');
+    await other.get(`/api/sales/orders/${o}/charges/${after[0].id}/print`).expect(404);
     // cobrança de outro pedido não abre por este pedido
     const loose = (await owner.post(`/api/finance/titles/${await title(customer, 12)}/pix`).set(H).expect(201)).body;
     await seller.get(`/api/sales/orders/${o}/charges/${loose.id}/qr`).expect(404);

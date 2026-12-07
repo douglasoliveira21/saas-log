@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import { dateBr } from '@/lib/format';
 import { Alert, useUi } from '@/components/ui';
+import { boletoHtml, type BoletoPrintData } from '@/lib/boleto-print';
 import { esc, printHtml, type PrintData } from './print';
 
 export function DeliveryProofs({ orderId }: { orderId: string }) {
@@ -70,8 +71,16 @@ export async function printPackage(ids: string[], options: { orders: boolean; fi
         if (!docs.length) errors.push(`Pedido ${d.order.number}: não há documento fiscal autorizado.`);
         for (const n of docs) try { await file(`/sales/orders/${id}/documents/${n.id}/file?kind=danfe`); } catch (e) { errors.push(`Pedido ${d.order.number}, nota: ${(e as Error).message}`); }
       }
+      // boleto emitido pelo Sicoob no sistema: sai no layout com o comprovante de entrega; senão, o PDF anexado à parcela
+      const sicoob = options.boletos ? await api<{ charges: { id: string; titleId: string; kind: string; status: string }[] }>(`/sales/orders/${id}/charges`).then(r => r.charges).catch(() => []) : [];
       if (options.boletos) for (const t of d.order.installments.filter(t => ['OPEN', 'PARTIAL'].includes(t.status))) {
-        if (!t.hasBoleto) { errors.push(`Pedido ${d.order.number}, parcela ${t.installmentNo}: boleto bancário ainda não anexado.`); continue; }
+        const charge = sicoob.find(c => c.titleId === t.id && c.kind === 'BOLETO' && c.status === 'ISSUED');
+        if (charge) {
+          try { const data = await api<BoletoPrintData>(`/sales/orders/${id}/charges/${charge.id}/print`); parts.push({ html: boletoHtml([data], () => `${window.location.origin}/api/sales/orders/${id}/charges/${charge.id}/qr`) }); }
+          catch (e) { errors.push(`Pedido ${d.order.number}, boleto: ${(e as Error).message}`); }
+          continue;
+        }
+        if (!t.hasBoleto) { errors.push(`Pedido ${d.order.number}, parcela ${t.installmentNo}: sem boleto emitido no Sicoob nem PDF anexado.`); continue; }
         try { await file(`/sales/orders/${id}/installments/${t.id}/boleto`); } catch (e) { errors.push(`Pedido ${d.order.number}, boleto: ${(e as Error).message}`); }
       }
     } catch (e) { errors.push(`Venda selecionada: ${(e as Error).message}`); }

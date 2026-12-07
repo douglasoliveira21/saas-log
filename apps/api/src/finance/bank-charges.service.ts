@@ -297,6 +297,47 @@ export class BankChargesService {
     return { content: pdf, name };
   }
 
+  /**
+   * Dados para o sistema montar o boleto no layout do Sicoob com o "Comprovante de entrega" destacável (o PDF da API do Sicoob não traz).
+   * Linha digitável e código de barras são os devolvidos pelo Sicoob na emissão: nada aqui é recalculado.
+   */
+  async printData(ctx: AuthContext, id: string) {
+    return this.prisma.withContext(ctx, async (tx) => {
+      const c = await tx.bankCharge.findFirst({ where: { id, tenantId: ctx.tenantId! } });
+      if (!c || c.kind !== 'BOLETO' || !c.ourNumber || !c.digitableLine || !c.barcode) throw new NotFoundException('Boleto não encontrado ou ainda não emitido.');
+      const t = await tx.financialTitle.findFirstOrThrow({ where: { id: c.titleId, tenantId: ctx.tenantId! } });
+      const cust = t.customerId ? await tx.customer.findFirst({ where: { id: t.customerId, tenantId: ctx.tenantId! } }) : null;
+      const row = await tx.bankIntegration.findUnique({ where: { tenantId: ctx.tenantId! } });
+      const orderId = t.origin === 'SALES_ORDER' ? t.originRef?.split(':')[0] : undefined;
+      const order = orderId ? await tx.salesOrder.findFirst({ where: { id: orderId, tenantId: ctx.tenantId! }, select: { number: true, warehouseId: true } }) : null;
+      const wh = order ? await tx.warehouse.findFirst({ where: { id: order.warehouseId, tenantId: ctx.tenantId! }, select: { establishmentId: true } }) : null;
+      const est = (wh?.establishmentId ? await tx.establishment.findFirst({ where: { id: wh.establishmentId, tenantId: ctx.tenantId! }, include: { company: true } }) : null)
+        ?? await tx.establishment.findFirst({ where: { tenantId: ctx.tenantId! }, orderBy: { createdAt: 'asc' }, include: { company: true } });
+      const line = (parts: (string | null | undefined)[]) => parts.filter(Boolean).join(', ');
+      const fine = Number(row?.finePct ?? 0); const interest = Number(row?.interestMonthPct ?? 0);
+      return {
+        bank: { code: '756-0', name: 'SICOOB' },
+        beneficiary: {
+          name: est?.company.legalName ?? '', document: est?.cnpj ?? est?.company.cnpj ?? '',
+          address: est ? `${line([est.street, est.number])}${est.zipCode ? `, CEP ${est.zipCode}` : ''}${est.district ? ` - ${est.district}` : ''}${est.city ? ` - ${est.city}${est.state ? `, ${est.state}` : ''}` : ''}` : '',
+          agency: row?.cooperative ?? row?.agency ?? '', code: row?.clientNumber ?? '',
+        },
+        payer: {
+          name: cust?.name ?? '', document: cust?.document ?? '',
+          street: line([cust?.street, cust?.number]), district: cust?.district ?? '', city: cust?.city ?? '', state: cust?.state ?? '', zipCode: cust?.zipCode ?? '',
+        },
+        ourNumber: c.ourNumber, documentNumber: `${(t.documentRef ?? '').replace(/[^\w-]/g, '').slice(0, 12) || 'T'}-${t.installmentNo}`,
+        orderNumber: order?.number ?? null, installment: `${t.installmentNo}/${t.installmentTotal}`, description: t.description,
+        amount: Number(c.amount), dueDate: c.dueDate, issuedAt: c.createdAt, digitableLine: c.digitableLine, barcode: c.barcode,
+        hasPix: !!c.pixCopyPaste, environment: c.environment, status: c.status,
+        instructions: [
+          ...(fine > 0 ? [`Após o vencimento cobrar multa de ${fine}%`] : []),
+          ...(interest > 0 ? [`Após o vencimento cobrar juros de mora de ${interest}% ao mês`] : []),
+        ],
+      };
+    });
+  }
+
   async qr(ctx: AuthContext, id: string): Promise<Buffer> {
     const c = await this.prisma.withContext(ctx, (tx) => tx.bankCharge.findFirst({ where: { id, tenantId: ctx.tenantId! }, select: { pixCopyPaste: true } }));
     if (!c?.pixCopyPaste) throw new NotFoundException('Esta cobrança não tem QR Code Pix.');
@@ -406,6 +447,9 @@ export class BankChargesController {
     res.setHeader('Cache-Control', 'private, no-store');
     res.send(f.content);
   }
+
+  @Get('charges/:id/print') @RequirePermissions('finance.view')
+  print(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string) { return this.svc.printData(ctx, id); }
 
   @Get('charges/:id/qr') @RequirePermissions('finance.view')
   async qr(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Res() res: Response) {

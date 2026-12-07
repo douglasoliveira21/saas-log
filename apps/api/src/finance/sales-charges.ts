@@ -80,6 +80,12 @@ export class SalesChargesController {
     res.send(f.content);
   }
 
+  @Get('charges/:chargeId/print') @RequirePermissions('sales.view')
+  async print(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Param('chargeId', ParseUUIDPipe) chargeId: string) {
+    await this.ownCharge(ctx, id, chargeId);
+    return this.charges.printData(ctx, chargeId);
+  }
+
   @Get('charges/:chargeId/qr') @RequirePermissions('sales.view')
   async qr(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Param('chargeId', ParseUUIDPipe) chargeId: string, @Res() res: Response) {
     await this.ownCharge(ctx, id, chargeId);

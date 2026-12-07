@@ -1,9 +1,10 @@
 'use client';
 
-import { Barcode, Copy, ExternalLink, QrCode, RefreshCw } from 'lucide-react';
+import { Barcode, Copy, ExternalLink, Printer, QrCode, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useUi } from '@/components/ui';
 import { api } from '@/lib/api';
+import { printBoleto } from '@/lib/boleto-print';
 
 interface Charge { id: string; titleId: string; kind: 'BOLETO' | 'PIX'; status: string; digitableLine: string | null; pixCopyPaste: string | null; hasPdf: boolean; ourNumber: string | null; error: string | null }
 export interface OrderCharges { enabled: boolean; boleto: boolean; pix: boolean; charges: Charge[] }
@@ -56,6 +57,7 @@ export function SicoobInstallment({ orderId, titleId, data, canIssue, onChanged 
         <span key={c.id} className="row" style={{ gap: 6, flexWrap: 'wrap' }}>
           <span className="badge brand">{c.kind === 'BOLETO' ? `Boleto ${c.ourNumber ?? ''}` : 'Pix'}</span>
           {c.kind === 'BOLETO' && c.hasPdf && <a className="btn sm" href={`/api${base}/charges/${c.id}/pdf`} target="_blank" rel="noopener"><ExternalLink aria-hidden />PDF</a>}
+          {c.kind === 'BOLETO' && c.digitableLine && <button className="btn sm" title="Boleto com comprovante de entrega para o cliente assinar" onClick={async () => { try { if (!await printBoleto(base, c.id)) ui.toast.error('Libere os pop-ups para imprimir.'); } catch (e) { ui.toast.error((e as Error).message); } }}><Printer aria-hidden />Imprimir</button>}
           {c.digitableLine && <button className="btn sm" onClick={() => copy(c.digitableLine!, 'Linha digitável')}><Copy aria-hidden />Linha</button>}
           {c.pixCopyPaste && <button className="btn sm" onClick={() => copy(c.pixCopyPaste!, 'Pix copia e cola')}><Copy aria-hidden />Pix</button>}
           {c.pixCopyPaste && <button className="btn sm ghost" onClick={() => setShowQr(showQr === c.id ? '' : c.id)}><QrCode aria-hidden />QR</button>}

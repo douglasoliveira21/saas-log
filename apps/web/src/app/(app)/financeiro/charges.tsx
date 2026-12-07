@@ -1,9 +1,10 @@
 'use client';
 
-import { Barcode, Copy, ExternalLink, QrCode, RefreshCw, X } from 'lucide-react';
+import { Barcode, Copy, ExternalLink, Printer, QrCode, RefreshCw, X } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import { useUi } from '@/components/ui';
 import { api } from '@/lib/api';
+import { printBoleto } from '@/lib/boleto-print';
 
 export interface Charge {
   id: string; kind: 'BOLETO' | 'PIX'; status: 'PENDING' | 'ISSUED' | 'PAID' | 'CANCELLED' | 'FAILED'; amount: number; dueDate: string | null;
@@ -80,6 +81,7 @@ export function ChargePanel({ title, canManage, onClose, onChanged }: { title: {
                   )}
                   <div className="row" style={{ flexWrap: 'wrap' }}>
                     {c.hasPdf && <a className="btn sm" href={`/api/finance/charges/${c.id}/pdf`} target="_blank" rel="noopener"><ExternalLink aria-hidden />Abrir PDF do boleto</a>}
+                    {c.kind === 'BOLETO' && c.digitableLine && <button className="btn sm" title="Boleto com comprovante de entrega para o cliente assinar" onClick={async () => { try { if (!await printBoleto('/finance', c.id)) setError('Libere os pop-ups para imprimir.'); } catch (e) { setError((e as Error).message); } }}><Printer aria-hidden />Imprimir com comprovante</button>}
                     <button className="btn sm" disabled={!!busy} onClick={() => act(`r${c.id}`, () => api(`/finance/charges/${c.id}/refresh`, 'POST'))}><RefreshCw aria-hidden />{busy === `r${c.id}` ? 'Conferindo…' : 'Conferir pagamento'}</button>
                     {canManage && <button className="btn sm ghost" disabled={!!busy} onClick={async () => {
                       if (await ui.confirm({ title: c.kind === 'BOLETO' ? 'Cancelar (baixar) o boleto no Sicoob?' : 'Cancelar este Pix?', message: c.kind === 'BOLETO' ? 'O boleto deixa de poder ser pago. O título continua em aberto no financeiro.' : 'O código deixa de valer no sistema. O título continua em aberto.', danger: true, confirmLabel: 'Cancelar cobrança', cancelLabel: 'Voltar' })) void act(`c${c.id}`, () => api(`/finance/charges/${c.id}/cancel`, 'POST'));

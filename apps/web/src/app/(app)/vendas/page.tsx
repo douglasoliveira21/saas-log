@@ -292,10 +292,10 @@ export default function VendasPage() {
     try { await api('/sales/orders/printed', 'POST', { ids, printed }); load(); } catch (e) { setError((e as Error).message); }
   }
   async function packagePrint(ids: string[]) {
-    const f = await ui.form({ title: 'Imprimir documentos', message: 'Selecione os documentos. Notas precisam estar autorizadas; boletos precisam do PDF emitido pelo banco anexado à parcela.', confirmLabel: 'Preparar impressão', fields: [
+    const f = await ui.form({ title: 'Imprimir documentos', message: 'Selecione os documentos. Notas precisam estar autorizadas; boletos emitidos no Sicoob saem com o comprovante de entrega para o cliente assinar; os demais precisam do PDF do banco anexado à parcela.', confirmLabel: 'Preparar impressão', fields: [
       { name: 'orders', label: 'Pedidos de venda', type: 'select', defaultValue: 'yes', options: [{ value: 'yes', label: 'Incluir' }, { value: 'no', label: 'Não incluir' }] },
       { name: 'fiscal', label: 'NF-e / NFC-e autorizadas', type: 'select', defaultValue: 'yes', options: [{ value: 'yes', label: 'Incluir' }, { value: 'no', label: 'Não incluir' }] },
-      { name: 'boletos', label: 'Boletos bancários anexados', type: 'select', defaultValue: 'yes', options: [{ value: 'yes', label: 'Incluir' }, { value: 'no', label: 'Não incluir' }] },
+      { name: 'boletos', label: 'Boletos (Sicoob ou anexados)', type: 'select', defaultValue: 'yes', options: [{ value: 'yes', label: 'Incluir' }, { value: 'no', label: 'Não incluir' }] },
     ] });
     if (!f) return;
     setBatchBusy(true);
