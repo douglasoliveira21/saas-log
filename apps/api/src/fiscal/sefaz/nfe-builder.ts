@@ -90,11 +90,14 @@ function icmsXml(i: NfeItem['icms']): string {
   const o = tag('orig', i.origin);
   if (i.regime === 'SN') {
     if (['102', '103', '300', '400'].includes(i.code)) return `<ICMS><ICMSSN102>${o}<CSOSN>${i.code}</CSOSN></ICMSSN102></ICMS>`;
-    throw new Error(`CSOSN ${i.code} ainda não suportado pelo conector direto (suportados: 102, 103, 300, 400).`);
+    // ST já recolhida antes (revenda do substituído): sem destaque; os valores retidos são opcionais no leiaute
+    if (i.code === '500') return `<ICMS><ICMSSN500>${o}<CSOSN>500</CSOSN></ICMSSN500></ICMS>`;
+    throw new Error(`CSOSN ${i.code} ainda não suportado pelo conector direto (suportados: 102, 103, 300, 400, 500).`);
   }
   if (i.code === '00') return `<ICMS><ICMS00>${o}<CST>00</CST><modBC>3</modBC><vBC>${dec(i.base ?? 0)}</vBC><pICMS>${dec(i.rate ?? 0, 4)}</pICMS><vICMS>${dec(i.amount ?? 0)}</vICMS></ICMS00></ICMS>`;
   if (['40', '41', '50'].includes(i.code)) return `<ICMS><ICMS40>${o}<CST>${i.code}</CST></ICMS40></ICMS>`;
-  throw new Error(`CST ${i.code} de ICMS ainda não suportado pelo conector direto (suportados: 00, 40, 41, 50).`);
+  if (i.code === '60') return `<ICMS><ICMS60>${o}<CST>60</CST></ICMS60></ICMS>`;
+  throw new Error(`CST ${i.code} de ICMS ainda não suportado pelo conector direto (suportados: 00, 40, 41, 50, 60).`);
 }
 
 const OTHER_CONTRIBUTION_CSTS = ['49', '50', '51', '52', '53', '54', '55', '56', '60', '61', '62', '63', '64', '65', '66', '67', '70', '71', '72', '73', '74', '75', '98', '99'];

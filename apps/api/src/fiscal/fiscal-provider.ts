@@ -45,6 +45,8 @@ export interface OutgoingItem {
   unitValue: number;
   total: number;
   origin: number | null;
+  /** CEST do produto; só vai na nota em item com substituição tributária (CSOSN 500 / CST 60). */
+  cest?: string | null;
   /** Códigos vindos do motor tributário (regras fiscais aprovadas). */
   icmsCode: string | null; // CSOSN (Simples) ou CST
   pisCst: string | null;
@@ -57,6 +59,9 @@ export interface OutgoingItem {
   /** Retrato completo e aprovado do motor fiscal, inclusive IBS/CBS. */
   taxes?: Record<string, { cst?: string; csosn?: string; classCode?: string; base: number; ratePct: number; amount: number }>;
 }
+
+/** ICMS cobrado antes por substituição tributária: a SEFAZ exige o CEST no item (rejeição 806). */
+export const isIcmsStCode = (code: string | null | undefined) => ['60', '500'].includes(code?.trim() ?? '');
 
 /** Documento de saída neutro (não depende do provedor); cada provedor converte para o seu formato. */
 export interface OutgoingDocument {

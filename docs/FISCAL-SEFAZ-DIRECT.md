@@ -10,7 +10,7 @@ Fiscal → Configuração → *Como emitir as notas* → **Direto na SEFAZ**. An
 |---|---|---|
 | Registro versionado de serviços por UF/modelo/ambiente, com fonte e data | `registry.ts` | MG copiada do SPED MG (22/10/2026); teste compara com as URLs oficiais |
 | Matriz de cobertura 27 UFs × 2 modelos (`GET /api/fiscal/sefaz/coverage`) | `registry.ts` | teste: 54 linhas, só MG ≠ "não analisado", nenhuma passa de "em desenvolvimento" |
-| XML NF-e/NFC-e 4.00 (Simples: CSOSN 102/103/300/400; Normal: CST 00/40/41/50; PIS/COFINS) | `nfe-builder.ts` | **validado no XSD** do pacote (inclui Signature) |
+| XML NF-e/NFC-e 4.00 (Simples: CSOSN 102/103/300/400/500; Normal: CST 00/40/41/50/60; CEST nos itens com ST (500/60); PIS/COFINS) | `nfe-builder.ts` | **validado no XSD** do pacote (inclui Signature) |
 | Validação por XSD (xmllint em WASM) | `xsd.ts` | o XSD já recusou erro real (CNAE sem IM) durante o desenvolvimento |
 | Assinatura RSA-SHA1/C14N/enveloped com certificado A1 | `signature.ts`, `pfx.ts` | XSD aceita + `verifySignature` confere + alteração invalida |
 | SOAP 1.2 + TLS mútuo, sem desligar a verificação do servidor | `soap.ts` | handshake mTLS real contra servidor de teste |

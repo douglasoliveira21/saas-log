@@ -58,7 +58,7 @@ function itemsOf(doc: OutgoingDocument): Json[] {
     const net = Math.round((i.total - includedIpi(i, doc.model)) * 100) / 100;
     const unit = net === i.total ? i.unitValue : net / i.quantity;
     return {
-      numero_item: i.line, codigo_produto: i.sku, descricao: i.description, codigo_ncm: i.ncm, cfop: i.cfop,
+      numero_item: i.line, codigo_produto: i.sku, descricao: i.description, codigo_ncm: i.ncm, ...(i.cest ? { cest: i.cest } : {}), cfop: i.cfop,
       unidade_comercial: i.unit, unidade_tributavel: i.unit, quantidade_comercial: qty(i.quantity), quantidade_tributavel: qty(i.quantity),
       valor_unitario_comercial: Number(unit.toFixed(6)), valor_unitario_tributavel: Number(unit.toFixed(6)), valor_bruto: money(net),
       icms_origem: i.origin ?? 0, icms_situacao_tributaria: i.icmsCode,

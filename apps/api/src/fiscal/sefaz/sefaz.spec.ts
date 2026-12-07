@@ -124,9 +124,19 @@ describe('XML da NF-e/NFC-e: casos além do Simples', () => {
     expect(allocateFreight([50], 0)).toEqual([0]);
   });
 
+  it('substituição tributária já recolhida (CSOSN 500 e CST 60) leva CEST e é válida no leiaute', async () => {
+    for (const [regime, code, group] of [['SN', '500', 'ICMSSN500'], ['NORMAL', '60', 'ICMS60']] as const) {
+      const item = base().items[0];
+      const xml = buildNfeXml(base({ items: [{ ...item, ncm: '24022000', cest: '0400100', cfop: '5405', icms: { origin: 0, regime, code } }] }));
+      expect(xml).toContain(`<${group}><orig>0</orig>`);
+      expect(xml).toContain('<CEST>0400100</CEST><CFOP>5405</CFOP>');
+      expect((await validateAgainst('nfe_v4.00.xsd', sign(xml))).errors).toEqual([]);
+    }
+  });
+
   it('CSOSN/CST não suportados são recusados com mensagem clara (nunca viram XML errado)', () => {
-    const bad = base({ items: [{ ...base().items[0], icms: { origin: 0, regime: 'SN', code: '500' } }] });
-    expect(() => buildNfeXml(bad)).toThrow(/CSOSN 500 ainda não suportado/);
+    const bad = base({ items: [{ ...base().items[0], icms: { origin: 0, regime: 'SN', code: '201' } }] });
+    expect(() => buildNfeXml(bad)).toThrow(/CSOSN 201 ainda não suportado/);
     const bad2 = base({ emitter: { ...base().emitter, crt: 3 }, items: [{ ...base().items[0], icms: { origin: 0, regime: 'NORMAL', code: '10' } }] });
     expect(() => buildNfeXml(bad2)).toThrow(/CST 10 de ICMS ainda não suportado/);
   });

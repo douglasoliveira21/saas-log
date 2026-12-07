@@ -72,11 +72,11 @@ describe('Emissão direta na SEFAZ (MG) com servidor de teste: NF-e, NFC-e, canc
   const upload = (t: T, cn = `EMPRESA TESTE:${EST_CNPJ}`) => t.fiscal.post(`/api/fiscal/establishments/${t.est}/certificate`).set(H).send({ pfxBase64: makePfx(cn), password: 'p' });
   const useDirect = (t: T, extra: object = {}) => t.fiscal.put(`/api/fiscal/establishments/${t.est}/provider`).set(H).send({ provider: 'SEFAZ_DIRECT', ...extra });
 
-  async function order(t: T, type: 'NFE' | 'NFCE') {
+  async function order(t: T, type: 'NFE' | 'NFCE', productData: object = {}) {
     const customerId = type === 'NFE'
       ? (await t.owner.post('/api/customers').set(H).send({ kind: 'PJ', name: 'Cliente PJ', document: cnpj(), zipCode: '20000-000', street: 'Rua B', number: '2', district: 'Centro', city: 'Rio de Janeiro', state: 'RJ', email: 'c@teste.com' }).expect(201)).body.id
       : (await t.owner.post('/api/customers').set(H).send({ kind: 'PF', name: `Consumidor ${uid()}` }).expect(201)).body.id;
-    const p = (await t.owner.post('/api/products').set(H).send({ sku: `SD-${uid()}`, name: 'Parafuso M8', costPrice: 10, suggestedPrice: 50, ncm: '73181500', taxOrigin: 0 }).expect(201)).body.id as string;
+    const p = (await t.owner.post('/api/products').set(H).send({ sku: `SD-${uid()}`, name: 'Parafuso M8', costPrice: 10, suggestedPrice: 50, ncm: '73181500', taxOrigin: 0, ...productData }).expect(201)).body.id as string;
     await t.owner.post('/api/stock/movements').set(H).send({ productId: p, warehouseId: t.wh, type: 'PURCHASE_ENTRY', quantity: 500 }).expect(201);
     const o = (await t.owner.post('/api/sales/orders').set(H).send({ paymentMethod: 'CASH', customerId, warehouseId: t.wh, fiscalDocType: type, shipping: type === 'NFE' ? 10 : 0, items: [{ productId: p, quantity: 3, unitPrice: 33.33 }] }).expect(201)).body.id as string;
     await t.owner.post(`/api/sales/orders/${o}/submit`).set(H).expect(200);
@@ -208,6 +208,30 @@ describe('Emissão direta na SEFAZ (MG) com servidor de teste: NF-e, NFC-e, canc
       const xml = await A.fiscal.get(`/api/fiscal/outgoing/${p.id}/file?kind=xml`).expect(200);
       expect(xml.text).toContain(d.accessKey);
       expect(JSON.stringify(d)).not.toContain('PRIVATE KEY');
+    });
+
+    it('cigarro (ST): regra pelo NCM troca CFOP e CSOSN só desses produtos; sem CEST a nota não é enviada', async () => {
+      const c = (await A.fiscal.post('/api/fiscal/rules').set(H).send({ rule: { name: `Cigarro ST ${uid()}`, operation: 'SALE', originUf: 'MG', destUf: 'RJ', ncmPrefix: '2402' }, version: { validFrom: '2026-01-01T00:00:00Z', sourceReference: 'Parecer contábil 12/2026 – simulado', config: { cfop: '6404', taxes: { ICMS: { csosn: '500', ratePct: 0 }, PIS: { cst: '49', ratePct: 0 }, COFINS: { cst: '49', ratePct: 0 } } } } }).expect(201)).body;
+      await A.fiscal.post(`/api/fiscal/rules/versions/${c.versionId}/submit`).set(H).expect(200);
+      await A.fiscal.post(`/api/fiscal/rules/versions/${c.versionId}/approve`).set(H).expect(200);
+
+      const semCest = (await prepare(A, await order(A, 'NFE', { ncm: '24022000' })).expect(200)).body;
+      const pend = await doc(A, semCest.id);
+      expect(pend.status).toBe('PENDING_VALIDATION');
+      expect(codes(pend, 'BLOCKING')).toContain('SEFAZ_CEST');
+
+      const p = (await prepare(A, await order(A, 'NFE', { ncm: '24022000', cest: '0400100' })).expect(200)).body;
+      expect((await transmit(A, p.id).expect(200)).body.status).toBe('AUTHORIZED');
+      expect(posts()[0].xsdErrors).toEqual([]);
+      expect(posts()[0].body).toContain('<CEST>0400100</CEST><CFOP>6404</CFOP>');
+      expect(posts()[0].body).toContain('<ICMSSN500><orig>0</orig><CSOSN>500</CSOSN></ICMSSN500>');
+
+      // produto comum segue a regra geral, sem CEST (mesmo que cadastrado)
+      sefaz.calls.length = 0;
+      const comum = (await prepare(A, await order(A, 'NFE', { cest: '1008400' })).expect(200)).body;
+      await transmit(A, comum.id).expect(200);
+      expect(posts()[0].body).toContain('<CFOP>6102</CFOP>');
+      expect(posts()[0].body).not.toContain('<CEST>');
     });
 
     it('o XML nunca é enviado se o leiaute o recusa: NCM inválido bloqueia antes e a validação mostra o erro do XSD', async () => {
