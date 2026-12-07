@@ -27,9 +27,12 @@ export function Delinquency({ canConfigure, canRelease }: { canConfigure: boolea
   const [negotiating, setNegotiating] = useState<Row | null>(null);
   const [created, setCreated] = useState<string | null>(null);
   const [listKey, setListKey] = useState(0);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [accounts, setAccounts] = useState<{ id: string; name: string; active: boolean }[]>([]);
 
-  const load = useCallback(() => api<Data>('/finance/delinquency').then((d) => { setData(d); setDays(String(d.blockAfterDays)); }).catch((e) => setError(e.message)), []);
+  const load = useCallback(() => api<Data>('/finance/delinquency').then((d) => { setData(d); setDays(String(d.blockAfterDays)); setPicked(new Set()); }).catch((e) => setError(e.message)), []);
   useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (canConfigure) api<{ id: string; name: string; active: boolean }[]>('/finance/accounts').then((a) => setAccounts(a.filter((x) => x.active))).catch(() => undefined); }, [canConfigure]);
 
   async function saveConfig() {
     const n = Number(days);
@@ -66,6 +69,57 @@ export function Delinquency({ canConfigure, canRelease }: { canConfigure: boolea
 
   const rows = data?.items.filter((i) => filter === 'ALL' || i.state === filter) ?? [];
   const off = data?.blockAfterDays === 0;
+  const selectable = canConfigure || canRelease;
+  const pickedRows = rows.filter((r) => picked.has(r.customerId));
+  const togglePick = (id: string, on: boolean) => setPicked((cur) => { const s = new Set(cur); if (on) s.add(id); else s.delete(id); return s; });
+  const pickedTotal = pickedRows.reduce((s, r) => s + Math.round(Number(r.overdueAmount) * 100), 0) / 100;
+
+  /** Libera vários clientes de uma vez, com o mesmo prazo e motivo. */
+  async function releaseSelected() {
+    const targets = pickedRows.filter((r) => r.state === 'BLOCKED');
+    if (!targets.length) { ui.toast.error('Nenhum dos clientes selecionados está bloqueado.'); return; }
+    const v = await ui.form({
+      title: `Liberar ${targets.length} cliente(s)`, confirmLabel: 'Liberar',
+      message: 'Os clientes poderão fazer pedidos mesmo com títulos em atraso pelo prazo escolhido. Cada liberação fica registrada.',
+      fields: [
+        { name: 'days', label: 'Liberar por quantos dias?', type: 'number', defaultValue: 7, min: 1, max: 90, required: true },
+        { name: 'reason', label: 'Motivo', required: true },
+      ],
+    });
+    if (!v) return;
+    setBusy(true);
+    const failed: string[] = [];
+    for (const r of targets) {
+      try { await api(`/finance/delinquency/customers/${r.customerId}/release`, 'POST', { days: Number(v.days), reason: v.reason }); } catch (e) { failed.push(`${r.name} (${(e as Error).message})`); }
+    }
+    setBusy(false);
+    if (failed.length) ui.toast.error(`Não liberados: ${failed.join('; ')}`); else ui.toast.ok(`${targets.length} cliente(s) liberado(s).`);
+    await load();
+  }
+
+  /** Baixa todos os títulos vencidos dos clientes marcados (ex.: vendas à vista pagas no caixa). */
+  async function settleSelected() {
+    if (!pickedRows.length) return;
+    if (!accounts.length) { ui.toast.error('Cadastre uma conta financeira ativa em Financeiro → Contas.'); return; }
+    const titles = pickedRows.reduce((s, r) => s + r.titles, 0);
+    const v = await ui.form({
+      title: `Marcar como pago: ${pickedRows.length} cliente(s)`, confirmLabel: 'Confirmar baixa',
+      message: `Todos os títulos vencidos desses clientes (${titles}) são baixados pelo saldo em aberto, sem juros nem desconto. Total: ${brl(pickedTotal)}. Cada baixa fica registrada e pode ser estornada no A receber.`,
+      fields: [
+        { name: 'accountId', label: 'Conta que recebeu', type: 'select', required: true, defaultValue: accounts[0]?.id, options: accounts.map((a) => ({ value: a.id, label: a.name })) },
+        { name: 'paidAt', label: 'Data do pagamento', type: 'date', required: true, defaultValue: new Date().toISOString().slice(0, 10) },
+      ],
+    });
+    if (!v) return;
+    setBusy(true);
+    try {
+      const r = await api<{ settled: number; total: string; failed: { description: string; error: string }[] }>('/finance/titles/settle-batch', 'POST', { customerIds: pickedRows.map((x) => x.customerId), accountId: v.accountId, paidAt: v.paidAt });
+      if (r.failed.length) ui.toast.error(`${r.failed.length} título(s) não foram baixados: ${r.failed.slice(0, 5).map((x) => `${x.description} (${x.error})`).join('; ')}`);
+      ui.toast.ok(`${r.settled} título(s) baixado(s), total ${brl(r.total)}.`);
+    } catch (e) { ui.toast.error((e as Error).message); }
+    setBusy(false);
+    await load();
+  }
 
   return (
     <div className="stack">
@@ -97,19 +151,28 @@ export function Delinquency({ canConfigure, canRelease }: { canConfigure: boolea
 
       <section className="card" aria-label="Clientes em atraso">
         <div className="tabs" role="tablist" aria-label="Filtro" style={{ marginBottom: 12 }}>
-          {FILTERS.map(([k, l]) => <button key={k} role="tab" aria-selected={filter === k} className={`tab ${filter === k ? 'active' : ''}`} onClick={() => setFilter(k)}>{l}</button>)}
+          {FILTERS.map(([k, l]) => <button key={k} role="tab" aria-selected={filter === k} className={`tab ${filter === k ? 'active' : ''}`} onClick={() => { setFilter(k); setPicked(new Set()); }}>{l}</button>)}
         </div>
+        {pickedRows.length > 0 && (
+          <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
+            <span className="muted">{pickedRows.length} cliente(s) selecionado(s) · {brl(pickedTotal)} em atraso</span>
+            {canConfigure && <button className={`btn sm primary ${busy ? 'loading' : ''}`} disabled={busy} onClick={() => void settleSelected()}>Marcar como pago</button>}
+            {canRelease && <button className="btn sm" disabled={busy} onClick={() => void releaseSelected()}>Liberar selecionados</button>}
+            <button className="btn sm ghost" disabled={busy} onClick={() => setPicked(new Set())}>Limpar seleção</button>
+          </div>
+        )}
         {data && rows.length === 0 && (
           <EmptyState title={data.items.length ? 'Nenhum cliente neste filtro' : 'Nenhum cliente em atraso'}>{data.items.length ? 'Mude o filtro para ver os demais.' : 'Quando um título a receber vencer sem pagamento, o cliente aparece aqui.'}</EmptyState>
         )}
         {rows.length > 0 && (
           <div className="table-wrap"><table>
-            <thead><tr><th>Cliente</th><th className="num">Títulos</th><th className="num">Em atraso</th><th>Mais antigo</th><th className="num">Dias</th><th>Situação</th><th /></tr></thead>
+            <thead><tr>{selectable && <th style={{ width: 32 }}><input type="checkbox" aria-label="Selecionar todos os clientes deste filtro" style={{ width: 'auto' }} checked={pickedRows.length === rows.length} onChange={(e) => setPicked(e.target.checked ? new Set(rows.map((r) => r.customerId)) : new Set())} /></th>}<th>Cliente</th><th className="num">Títulos</th><th className="num">Em atraso</th><th>Mais antigo</th><th className="num">Dias</th><th>Situação</th><th /></tr></thead>
             <tbody>
               {rows.map((r) => {
                 const [label, tone] = STATE[r.state];
                 return (
                   <tr key={r.customerId}>
+                    {selectable && <td><input type="checkbox" aria-label={`Selecionar ${r.name}`} style={{ width: 'auto' }} checked={picked.has(r.customerId)} onChange={(e) => togglePick(r.customerId, e.target.checked)} /></td>}
                     <td>{r.name}{r.document && <div className="muted mono" style={{ fontSize: '0.78rem' }}>{r.document}</div>}</td>
                     <td className="num">{r.titles}</td>
                     <td className="num">{brl(r.overdueAmount)}</td>

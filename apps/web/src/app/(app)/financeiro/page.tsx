@@ -48,6 +48,7 @@ export default function FinanceiroPage() {
   const [panel, setPanel] = useState<'novo' | 'conta' | null>(null);
   const [settling, setSettling] = useState<Title | null>(null);
   const [charging, setCharging] = useState<Title | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
   const [flow, setFlow] = useState<{ openingBalance: string; overdue: { receivable: string; payable: string }; rows: FlowRow[]; notes: string[] } | null>(null);
   const [range, setRange] = useState({ from: shift(-7), to: shift(30), granularity: 'week' });
   const [dre, setDre] = useState<{ lines: DreLine[]; warnings: string[]; basis: string } | null>(null);
@@ -73,6 +74,7 @@ export default function FinanceiroPage() {
   }, [tab, direction, onlyOverdue, titlePage]);
   useEffect(loadTitles, [loadTitles]);
   useEffect(() => { setTitlePage(1); }, [direction, onlyOverdue]);
+  useEffect(() => { setPicked(new Set()); }, [titles]);
 
   useEffect(() => {
     if (tab === 'caixa') api<NonNullable<typeof flow>>(`/finance/cashflow?from=${range.from}&to=${range.to}&granularity=${range.granularity}`).then(setFlow).catch(fail);
@@ -113,6 +115,30 @@ export default function FinanceiroPage() {
     const body = { accountId: f.get('accountId'), amount: num(f.get('amount')), interest: num(f.get('interest') || 0), fine: num(f.get('fine') || 0), discount: num(f.get('discount') || 0), paidAt: f.get('paidAt') || undefined, expectedOutstanding: Number(settling.outstanding) };
     void run(() => api(`/finance/titles/${settling.id}/settle`, 'POST', body), direction === 'PAYABLE' ? 'Pagamento registrado.' : 'Recebimento registrado.', () => setSettling(null));
   };
+  const openTitles = titles.filter((t) => t.status === 'OPEN' || t.status === 'PARTIAL');
+  const pickedTitles = openTitles.filter((t) => picked.has(t.id));
+  const togglePick = (id: string, on: boolean) => setPicked((cur) => { const s = new Set(cur); if (on) s.add(id); else s.delete(id); return s; });
+  /** Baixa pelo saldo total de todos os títulos marcados (ex.: vendas à vista recebidas no caixa). */
+  async function settleSelected() {
+    if (!pickedTitles.length) return;
+    const total = pickedTitles.reduce((s, t) => s + Math.round(Number(t.outstanding) * 100), 0) / 100;
+    const v = await ui.form({
+      title: `Marcar ${pickedTitles.length} título(s) como ${direction === 'PAYABLE' ? 'pago' : 'recebido'}`, confirmLabel: 'Confirmar baixa',
+      message: `Cada título é baixado pelo saldo em aberto, sem juros nem desconto. Total: ${brl(total)}. Cada baixa fica registrada e pode ser estornada.`,
+      fields: [
+        { name: 'accountId', label: 'Conta', type: 'select', required: true, defaultValue: accounts.find((a) => a.active)?.id, options: accounts.filter((a) => a.active).map((a) => ({ value: a.id, label: a.name })) },
+        { name: 'paidAt', label: 'Data do pagamento', type: 'date', required: true, defaultValue: iso(new Date()) },
+      ],
+    });
+    if (!v) return;
+    setError(''); setOk('');
+    try {
+      const r = await api<{ settled: number; total: string; failed: { description: string; error: string }[] }>('/finance/titles/settle-batch', 'POST', { titleIds: pickedTitles.map((t) => t.id), accountId: v.accountId, paidAt: v.paidAt });
+      if (r.failed.length) setError(`${r.failed.length} título(s) não foram baixados: ${r.failed.slice(0, 5).map((x) => `${x.description} (${x.error})`).join('; ')}${r.failed.length > 5 ? '…' : ''}`);
+      setOk(`${r.settled} título(s) baixado(s), total ${brl(r.total)}.`);
+    } catch (e) { fail(e); }
+    loadBase(); loadTitles();
+  }
   const upload = (kind: 'statement' | 'report') => (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const form = e.currentTarget;
@@ -184,7 +210,10 @@ export default function FinanceiroPage() {
 
       {(tab === 'pagar' || tab === 'receber') && (
         <div className="card">
-          <label className="row" style={{ gap: 8 }}><input type="checkbox" checked={onlyOverdue} onChange={(e) => setOnlyOverdue(e.target.checked)} style={{ width: 'auto' }} /> Somente vencidos</label>
+          <div className="row" style={{ gap: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+            <label className="row" style={{ gap: 8 }}><input type="checkbox" checked={onlyOverdue} onChange={(e) => setOnlyOverdue(e.target.checked)} style={{ width: 'auto' }} /> Somente vencidos</label>
+            {manage && pickedTitles.length > 0 && <button className="btn primary sm" onClick={() => void settleSelected()}>Marcar {pickedTitles.length} como {direction === 'PAYABLE' ? 'pago(s)' : 'recebido(s)'}</button>}
+          </div>
           {settling && (
             <form className="card" style={{ margin: '12px 0' }} onSubmit={settle}>
               <h2>{direction === 'PAYABLE' ? 'Pagar' : 'Receber'}: {settling.description}</h2>
@@ -202,11 +231,12 @@ export default function FinanceiroPage() {
           )}
           {charging && <ChargePanel title={charging} canManage={manage} onClose={() => setCharging(null)} onChanged={loadTitles} />}
           <div className="table-wrap"><table>
-            <thead><tr><th>Vencimento</th><th>Descrição</th><th>Parcela</th><th>Valor</th><th>Em aberto</th><th>Status</th><th /></tr></thead>
+            <thead><tr>{manage && <th style={{ width: 32 }}><input type="checkbox" aria-label="Selecionar todos os títulos em aberto desta página" style={{ width: 'auto' }} disabled={!openTitles.length} checked={openTitles.length > 0 && pickedTitles.length === openTitles.length} onChange={(e) => setPicked(e.target.checked ? new Set(openTitles.map((t) => t.id)) : new Set())} /></th>}<th>Vencimento</th><th>Descrição</th><th>Parcela</th><th>Valor</th><th>Em aberto</th><th>Status</th><th /></tr></thead>
             <tbody>
-              {titles.length === 0 && <tr><td colSpan={7} className="muted">Nenhum título.</td></tr>}
+              {titles.length === 0 && <tr><td colSpan={manage ? 8 : 7} className="muted">Nenhum título.</td></tr>}
               {titles.map((t) => (
                 <tr key={t.id}>
+                  {manage && <td>{(t.status === 'OPEN' || t.status === 'PARTIAL') && <input type="checkbox" aria-label={`Selecionar ${t.description}`} style={{ width: 'auto' }} checked={picked.has(t.id)} onChange={(e) => togglePick(t.id, e.target.checked)} />}</td>}
                   <td>{dateBr(t.dueDate)} {t.overdue && <span className="badge warn">{t.daysOverdue}d atraso</span>}</td>
                   <td>{t.description}{t.counterpartyName ? <><br /><span className="muted">{t.counterpartyName}</span></> : null} {t.origin !== 'MANUAL' && <span className="badge">{t.origin}</span>}</td>
                   <td>{t.installmentNo}/{t.installmentTotal}</td><td className="num">{brl(t.amount)}</td><td className="num">{brl(t.outstanding)}</td>

@@ -4,7 +4,7 @@ import {
 } from '../fiscal-provider';
 import { PAYMENT_CODE } from '../focus-nfe.provider';
 import * as M from './messages';
-import { buildNfeXml, NfeInput, supportedContributionCst, validNfeCfopFormat } from './nfe-builder';
+import { buildNfeXml, IPI_NT_CST, IPI_TRIB_CST, NfeInput, supportedContributionCst, validNfeCfopFormat } from './nfe-builder';
 import { pfxToPem } from './pfx';
 import { anEventUrl, NFCE_QRCODE, service, SefazModel, UfNotAnalyzedError, Uf } from './registry';
 import { signXml, verifySignature } from './signature';
@@ -60,6 +60,7 @@ export function toNfeInput(doc: OutgoingDocument, ctx: ProviderCtx): NfeInput {
       pis: { cst: i.pisCst ?? '', base: i.tax?.pis.base, rate: i.tax?.pis.rate, amount: i.tax?.pis.amount },
       cofins: { cst: i.cofinsCst ?? '', base: i.tax?.cofins.base, rate: i.tax?.cofins.rate, amount: i.tax?.cofins.amount },
       difal: i.difal,
+      ...(!is65 && i.taxes?.IPI?.cst?.trim() ? { ipi: { cst: i.taxes.IPI.cst.trim(), base: i.taxes.IPI.base, rate: i.taxes.IPI.ratePct, amount: i.taxes.IPI.amount } } : {}),
       rtcRates: rtcRates(doc, i),
     })),
     freight: doc.totals.freight, payments: doc.returnOf?.length ? [{ tPag: '90', vPag: 0 }] : doc.payments.map((p) => ({ tPag: PAYMENT_CODE[p.method] ?? '99', vPag: p.amount })), returnOf: doc.returnOf, additionalInfo: doc.additionalInfo, procVersion: 'DistribuiHub 1.0',
@@ -109,7 +110,19 @@ export class SefazDirectProvider implements FiscalProvider {
         if (!supportedContributionCst(cst?.trim() ?? '')) out.push({ code: `SEFAZ_${tax}_CST`, message: cst?.trim() ? `${label}: CST ${cst.trim()} de ${tax} inválido ou não suportado na emissão direta.` : `${label}: informe o CST de ${tax} na regra tributária da operação.` });
       }
     }
-    const supported = new Set<string>(['ICMS', 'PIS', 'COFINS', ...RTC_KEYS]);
+    for (const item of doc.items) {
+      const ipi = item.taxes?.IPI;
+      if (!ipi) continue;
+      const label = `Item ${item.line} (${item.sku})`;
+      const cst = ipi.cst?.trim() ?? '';
+      if (ipi.amount > 0) {
+        // O pedido e o pagamento não somam o IPI: a nota sairia com vNF maior que o valor pago e a SEFAZ recusaria.
+        out.push({ code: 'SEFAZ_IPI_VALUE', message: `${label}: a regra tributária cobra IPI de ${ipi.amount.toFixed(2).replace('.', ',')} (alíquota ${ipi.ratePct}%). Empresa de comércio que não é contribuinte de IPI não destaca IPI: em Fiscal → Regras tributárias, remova o IPI da regra usada nesta venda (ou deixe a alíquota em 0) e confira de novo. Se a empresa recolhe IPI (indústria ou equiparada), fale com o suporte: o valor do pedido ainda não soma o IPI.` });
+      } else if (doc.model === '55' && cst && !IPI_TRIB_CST.includes(cst) && !IPI_NT_CST.includes(cst)) {
+        out.push({ code: 'SEFAZ_IPI_CST', message: `${label}: CST ${cst} de IPI inválido. Corrija em Fiscal → Regras tributárias.` });
+      }
+    }
+    const supported = new Set<string>(['ICMS', 'PIS', 'COFINS', 'IPI', ...RTC_KEYS]);
     const unsupported = doc.items.flatMap((i) => Object.entries(i.taxes ?? {}).filter(([code, tax]) => !supported.has(code) && tax.amount !== 0).map(([code]) => `item ${i.line}: ${code}`));
     if (unsupported.length) out.push({ code: 'SEFAZ_TAX_UNMAPPED', message: `A emissão direta ainda não monta estes grupos tributários (${unsupported.join(', ')}). Use o provedor nacional; a nota não será enviada incompleta.` });
     if (out.length) return out;

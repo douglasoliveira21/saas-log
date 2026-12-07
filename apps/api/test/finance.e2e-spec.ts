@@ -120,6 +120,31 @@ describe('Fase 7 — financeiro, conciliações, fluxo de caixa, DRE, relatório
       expect((await getTitle(A, id)).settlements).toHaveLength(1);
     });
 
+    it('baixa em lote: por títulos e por clientes (só os vencidos), pelo saldo em aberto, sem tocar em outra empresa', async () => {
+      const customer = (await A.owner.post('/api/customers').set(H).send({ kind: 'PJ', name: `Cliente Lote ${uid()}`, document: '04.252.011/0001-10' }).expect(201)).body.id;
+      const rec = (extra: object) => title(A, { direction: 'RECEIVABLE', customerId: customer, description: 'Venda à vista', ...extra });
+      const [old1] = await rec({ amount: 50, dueDate: day(-3) });
+      const [old2] = await rec({ amount: 70, dueDate: day(-1) });
+      const [future] = await rec({ amount: 30, dueDate: day(5) });
+      await settle(A, old2, { amount: 20 }).expect(200); // parcial: restam 50
+      const [other] = await title(B, { direction: 'RECEIVABLE', amount: 10, dueDate: day(-1) });
+      const before = await accountBalance(A);
+
+      await A.users.viewer.post('/api/finance/titles/settle-batch').set(H).send({ customerIds: [customer], accountId: A.account }).expect(403);
+      const r = (await A.owner.post('/api/finance/titles/settle-batch').set(H).send({ customerIds: [customer], accountId: A.account, paidAt: day(0) }).expect(200)).body;
+      expect(r).toMatchObject({ settled: 2, total: '100.00', failed: [] });
+      expect(await accountBalance(A)).toBe(before + 100);
+      expect((await getTitle(A, old1)).status).toBe('PAID');
+      expect(await getTitle(A, old2)).toMatchObject({ status: 'PAID', outstanding: '0.00' });
+      expect((await getTitle(A, future)).status).toBe('OPEN'); // não vencido: fica para depois
+
+      // por títulos: o de outra empresa é ignorado; os já quitados não entram de novo
+      await A.owner.post('/api/finance/titles/settle-batch').set(H).send({ titleIds: [other, old1], accountId: A.account }).expect(400);
+      const r2 = (await A.owner.post('/api/finance/titles/settle-batch').set(H).send({ titleIds: [future, other], accountId: A.account }).expect(200)).body;
+      expect(r2).toMatchObject({ settled: 1, total: '30.00' });
+      expect((await B.owner.get(`/api/finance/titles/${other}`).expect(200)).body.status).toBe('OPEN');
+    });
+
     it('protege contra tela desatualizada (saldo esperado) e estorna sem apagar o histórico', async () => {
       const [id] = await title(A, { amount: 100 });
       await settle(A, id, { amount: 30 }).expect(200);

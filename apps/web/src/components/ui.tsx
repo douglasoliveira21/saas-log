@@ -11,7 +11,7 @@ type ToastKind = 'ok' | 'error' | 'info';
 interface ToastItem { id: number; kind: ToastKind; message: string }
 
 export interface FormField {
-  name: string; label: string; type?: 'text' | 'number' | 'textarea' | 'select' | 'password'; defaultValue?: string | number; required?: boolean;
+  name: string; label: string; type?: 'text' | 'number' | 'textarea' | 'select' | 'password' | 'date'; defaultValue?: string | number; required?: boolean;
   hint?: string; min?: number; max?: number; step?: string; options?: { value: string; label: string }[];
 }
 interface DialogOpts { title: string; message?: ReactNode; confirmLabel?: string; cancelLabel?: string; danger?: boolean }

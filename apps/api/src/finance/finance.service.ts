@@ -247,6 +247,42 @@ export class FinanceService {
     });
   }
 
+  /**
+   * Baixa em lote pelo saldo total de cada título (ex.: vendas à vista recebidas no caixa do dia).
+   * Recebe os títulos escolhidos (`titleIds`) ou os clientes da inadimplência (`customerIds`: todos os
+   * títulos a receber vencidos deles). Cada título é baixado na sua própria transação, com as mesmas
+   * regras da baixa individual: um título que falhar não desfaz os outros e volta na lista `failed`.
+   */
+  async settleMany(ctx: AuthContext, dto: { titleIds?: string[]; customerIds?: string[]; accountId: string; paidAt?: string; note?: string }) {
+    if (!dto.titleIds?.length && !dto.customerIds?.length) throw new BadRequestException('Escolha ao menos um título ou cliente.');
+    const targets = await this.prisma.withContext(ctx, async (tx) => {
+      const account = await tx.financialAccount.findFirst({ where: { id: dto.accountId, tenantId: ctx.tenantId!, active: true } });
+      if (!account) throw new BadRequestException('Conta financeira inválida ou inativa.');
+      const or: Prisma.FinancialTitleWhereInput[] = [];
+      if (dto.titleIds?.length) or.push({ id: { in: dto.titleIds } });
+      if (dto.customerIds?.length) or.push({ direction: 'RECEIVABLE', customerId: { in: dto.customerIds }, dueDate: { lt: startOfDay(new Date()) } });
+      return tx.financialTitle.findMany({
+        where: { tenantId: ctx.tenantId!, status: { in: ['OPEN', 'PARTIAL'] }, OR: or },
+        select: { id: true, description: true, amount: true, paidPrincipal: true },
+        orderBy: [{ dueDate: 'asc' }, { createdAt: 'asc' }],
+        take: 1000,
+      });
+    });
+    if (!targets.length) throw new BadRequestException('Nenhum título em aberto entre os escolhidos.');
+    const settled: { id: string; amount: number }[] = [];
+    const failed: { id: string; description: string; error: string }[] = [];
+    for (const t of targets) {
+      const outstanding = Number(fromCents(toCents(t.amount) - toCents(t.paidPrincipal)));
+      try {
+        await this.settle(ctx, t.id, { accountId: dto.accountId, amount: outstanding, paidAt: dto.paidAt, note: dto.note?.trim() || 'Baixa em lote', expectedOutstanding: outstanding });
+        settled.push({ id: t.id, amount: outstanding });
+      } catch (e) {
+        failed.push({ id: t.id, description: t.description, error: (e as Error).message });
+      }
+    }
+    return { settled: settled.length, total: fromCents(settled.reduce((s, x) => s + toCents(x.amount), 0)), failed };
+  }
+
   /** Estorno auditável de uma baixa: cria lançamento inverso (a baixa original permanece no histórico). */
   reverse(ctx: AuthContext, settlementId: string, reason: string) {
     return this.prisma.withContext(ctx, async (tx) => {

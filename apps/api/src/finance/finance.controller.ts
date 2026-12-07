@@ -51,6 +51,13 @@ class SettleDto {
   @IsOptional() @IsString() @MaxLength(300) note?: string;
   @IsOptional() @IsNumber(money) @Min(0) expectedOutstanding?: number;
 }
+class SettleManyDto {
+  @IsOptional() @IsArray() @ArrayMaxSize(500) @IsUUID('all', { each: true }) titleIds?: string[];
+  @IsOptional() @IsArray() @ArrayMaxSize(500) @IsUUID('all', { each: true }) customerIds?: string[];
+  @IsUUID() accountId: string;
+  @IsOptional() @IsDateString() paidAt?: string;
+  @IsOptional() @IsString() @MaxLength(300) note?: string;
+}
 class FromXmlDto { @IsOptional() @IsUUID() categoryId?: string; @IsOptional() @IsUUID() costCenterId?: string; @IsOptional() @IsDateString() dueDate?: string; }
 class FromOrderDto {
   @IsOptional() @IsArray() @ArrayMaxSize(60) @ValidateNested({ each: true }) @Type(() => InstallmentDto) installments?: InstallmentDto[];
@@ -131,6 +138,8 @@ export class FinanceController {
   approve(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string) { return this.svc.approve(ctx, id); }
   @Post('titles/:id/cancel') @HttpCode(200) @RequirePermissions('finance.manage')
   cancel(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: ReasonDto) { return this.svc.cancel(ctx, id, dto.reason); }
+  @Post('titles/settle-batch') @HttpCode(200) @RequirePermissions('finance.manage')
+  settleMany(@CurrentAuth() ctx: AuthContext, @Body() dto: SettleManyDto) { return this.svc.settleMany(ctx, dto); }
   @Post('titles/:id/settle') @HttpCode(200) @RequirePermissions('finance.manage')
   settle(@CurrentAuth() ctx: AuthContext, @Param('id', ParseUUIDPipe) id: string, @Body() dto: SettleDto) { return this.svc.settle(ctx, id, dto); }
   @Post('settlements/:id/reverse') @HttpCode(200) @RequirePermissions('finance.manage')
