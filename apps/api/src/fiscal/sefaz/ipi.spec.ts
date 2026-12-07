@@ -29,6 +29,11 @@ describe('IPI incluso no preço: cálculo', () => {
     expect(final.ICMS).toMatchObject({ base: 60, amount: 10.8 });
     const reseller = calculate({ ...input, finalConsumer: false }, [rule]).items[0].taxes;
     expect(reseller.ICMS.base).toBe(58.82);
+    // NFC-e (noIpi): a mesma regra não destaca IPI; o item inteiro é produto e os demais tributos vão sobre 60,00
+    const nfce = calculate({ ...input, finalConsumer: true, noIpi: true }, [rule]).items[0].taxes;
+    expect(nfce.IPI).toBeUndefined();
+    expect(nfce.PIS.base).toBe(60);
+    expect(nfce.ICMS.base).toBe(60);
   });
 });
 import { validateAgainst } from './xsd';

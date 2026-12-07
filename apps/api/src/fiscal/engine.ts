@@ -58,6 +58,8 @@ export interface EngineInput {
   nonContributorInterstate?: boolean;
   /** Destinatário consumidor final: o ICMS incide também sobre o IPI. Sem a informação, assume consumidor final. */
   finalConsumer?: boolean;
+  /** NFC-e (modelo 65) não destaca IPI: a regra pode ter IPI (vale para a NF-e) e ele é ignorado; o valor do item fica inteiro como produto. */
+  noIpi?: boolean;
   items: EngineItem[];
 }
 
@@ -183,6 +185,7 @@ export function calculate(input: EngineInput, rules: RuleCandidate[], federal?: 
     const simple = input.regime === 'SIMPLES_NACIONAL' || input.regime === 'MEI';
     const matchesIcmsRegime = (tax?: TaxParam) => simple ? /^\d{3}$/.test(tax?.csosn?.trim() ?? '') : /^\d{2}$/.test(tax?.cst?.trim() ?? '');
     if (defaultIcms && matchesIcmsRegime(defaultIcms) && !matchesIcmsRegime(ruleIcms)) taxes.ICMS = defaultIcms;
+    if (input.noIpi) delete taxes.IPI;
     // IPI incluso no preço: separado do valor do produto (sem o frete, que não faz parte do preço do item).
     const ipiP = taxes.IPI && (taxes.IPI.kind ?? 'PERCENT') === 'PERCENT' && (taxes.IPI.ratePct ?? 0) > 0 ? taxes.IPI : undefined;
     const ipi = ipiP ? ipiIncluded(item.value - (item.discount ?? 0), ipiP.ratePct ?? 0, ipiP.baseReductionPct ?? 0) : undefined;
