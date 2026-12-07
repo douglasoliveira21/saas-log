@@ -10,6 +10,7 @@ import { formatAccessKey, formatCnpj } from '@/lib/format';
 import { useSession } from '@/lib/session';
 import { ProviderCard } from './provider-card';
 import { EventsPanel } from './events-panel';
+import { buildStateRules } from './state-rules';
 import { ReturnsCard } from './returns-card';
 import { CoverageCard } from './coverage-card';
 import { MdfeTab } from './mdfe-tab';
@@ -291,6 +292,32 @@ function RulesTab({ act, can }: TabProps) {
       taxes[code] = { ratePct: rate, ...(cst ? { [code === 'ICMS' && cst.length === 3 ? 'csosn' : 'cst']: cst } : {}), ...(classCode ? { classCode } : {}), ...(reduction !== undefined ? { baseReductionPct: reduction } : {}) };
     }
     const form = e.currentTarget;
+    if (!editing && f.get('allStates') === 'on') {
+      let generated: ReturnType<typeof buildStateRules>;
+      try {
+        generated = buildStateRules({ name: String(f.get('name')), operation: String(f.get('op')), originUf: String(f.get('ouf') ?? ''), ncmPrefix: String(f.get('ncm') ?? '') || undefined, regime: String(f.get('regime') ?? '') || undefined, cfop: String(f.get('cfop') ?? ''), includeFreightInBase: f.get('frete') === 'on', taxes });
+      } catch (er) { ui.toast.error((er as Error).message); return; }
+      const approveNow = f.get('approveNow') === 'on';
+      const ouf = String(f.get('ouf')).toUpperCase();
+      const ncm = String(f.get('ncm') ?? '') || null;
+      const regime = String(f.get('regime') ?? '') || null;
+      // não duplica: UF que já tem regra ativa com o mesmo escopo fica de fora (duas regras iguais viram pendência "ambígua")
+      const taken = new Set((rules ?? []).filter((r) => r.active && r.operation === f.get('op') && r.originUf === ouf && (r.ncmPrefix ?? null) === ncm && (r.regime ?? null) === regime).map((r) => r.destUf));
+      const todo = generated.filter((g) => !taken.has(g.destUf));
+      if (!todo.length) { ui.toast.error('Todas as UFs já têm regra ativa com este escopo.'); return; }
+      if (!(await ui.confirm({ title: `Criar ${todo.length} regra(s)?`, message: `Uma regra por UF de destino, de ${ouf} para ${todo.map((g) => g.destUf).join(', ')}. Dentro do estado: CFOP ${f.get('cfop')}; para fora: CFOP 6${String(f.get('cfop')).slice(1)} e ICMS interestadual (12% ou 7%).${taken.size ? ` Ficam de fora as UFs que já têm regra: ${[...taken].join(', ')}.` : ''}${approveNow ? ' As regras já serão aprovadas.' : ' As regras ficam em rascunho para revisar e aprovar.'}`, confirmLabel: 'Criar regras' }))) return;
+      await act(async () => {
+        for (const g of todo) {
+          const r = await api<{ versionId: string }>('/fiscal/rules', 'POST', { rule: { name: g.name, operation: f.get('op'), originUf: ouf, destUf: g.destUf, ncmPrefix: ncm || undefined, regime: regime || undefined }, version: { validFrom: new Date(String(f.get('from'))).toISOString(), sourceReference: f.get('src'), config: { cfop: g.cfop, includeFreightInBase: f.get('frete') === 'on', taxes: g.taxes } } });
+          if (approveNow) {
+            await api(`/fiscal/rules/versions/${r.versionId}/submit`, 'POST');
+            await api(`/fiscal/rules/versions/${r.versionId}/approve`, 'POST');
+          }
+        }
+        form.reset(); setAdding(false); setEditing(null);
+      }, `${todo.length} regra(s) criada(s)${approveNow ? ' e aprovada(s)' : ' como rascunho'}.`, load);
+      return;
+    }
     await act(async () => {
       const config = { cfop: f.get('cfop') || undefined, includeFreightInBase: f.get('frete') === 'on', taxes };
       if (editing?.mode === 'version') await api(`/fiscal/rules/${editing.ruleId}/versions`, 'POST', { validFrom: new Date(String(f.get('from'))).toISOString(), sourceReference: f.get('src'), config });
@@ -345,6 +372,13 @@ function RulesTab({ act, can }: TabProps) {
           ))}
           <label className="row" style={{ fontWeight: 400 }}><input type="checkbox" name="frete" defaultChecked={editing?.config.includeFreightInBase} style={{ width: 'auto' }} /> Incluir frete na base</label>
           <div className="field"><label htmlFor="src">Fonte / base legal / referência interna * (mín. 10 caracteres)</label><input id="src" name="src" required minLength={10} defaultValue={editing?.sourceReference ?? ''} /></div>
+          {!editing && (
+            <div className="field">
+              <label className="row" style={{ fontWeight: 400 }}><input type="checkbox" name="allStates" style={{ width: 'auto' }} /> Gerar uma regra para cada estado de destino</label>
+              <small className="muted">Preencha a regra de venda dentro do estado (ex.: MG → CFOP 5102, ICMS 18%) e deixe a UF de destino em branco. O sistema cria a regra da UF de origem como está e uma para cada outra UF com CFOP 6xxx e ICMS interestadual (12% ou 7%); IPI, PIS, COFINS e IBS/CBS são copiados iguais. Produto importado (4%) e DIFAL não mudam aqui.</small>
+              <label className="row" style={{ fontWeight: 400, marginTop: 6 }}><input type="checkbox" name="approveNow" style={{ width: 'auto' }} /> Aprovar as regras geradas agora</label>
+            </div>
+          )}
           <div className="row"><button className="btn primary">{editing ? 'Salvar alterações' : 'Salvar rascunho'}</button><button type="button" className="btn" onClick={() => { setAdding(false); setEditing(null); }}>Cancelar</button></div>
         </form>
       )}
