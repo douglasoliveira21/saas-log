@@ -1,5 +1,5 @@
 import {
-  CancelResult, ConsultResult, EventInput, EventResult, FiscalEnvironment, FiscalModel, FiscalProvider, InutInput, OutgoingDocument, ProviderCtx, RemoteDoc, TransmitInput, TransmitResult, ValidationIssue,
+  CancelResult, ConsultResult, EventInput, EventResult, FiscalEnvironment, FiscalModel, FiscalProvider, includedIpi, InutInput, OutgoingDocument, ProviderCtx, RemoteDoc, TransmitInput, TransmitResult, ValidationIssue,
 } from './fiscal-provider';
 
 /**
@@ -54,10 +54,13 @@ function itemsOf(doc: OutgoingDocument): Json[] {
     const ipi = i.taxes?.IPI;
     const selective = i.taxes?.IS;
     const rtc = ibsUf ?? ibsMun ?? cbs;
+    // IPI incluso no preço: o produto vai pelo líquido e o IPI soma de volta no total da nota.
+    const net = Math.round((i.total - includedIpi(i, doc.model)) * 100) / 100;
+    const unit = net === i.total ? i.unitValue : net / i.quantity;
     return {
       numero_item: i.line, codigo_produto: i.sku, descricao: i.description, codigo_ncm: i.ncm, cfop: i.cfop,
       unidade_comercial: i.unit, unidade_tributavel: i.unit, quantidade_comercial: qty(i.quantity), quantidade_tributavel: qty(i.quantity),
-      valor_unitario_comercial: Number(i.unitValue.toFixed(6)), valor_unitario_tributavel: Number(i.unitValue.toFixed(6)), valor_bruto: money(i.total),
+      valor_unitario_comercial: Number(unit.toFixed(6)), valor_unitario_tributavel: Number(unit.toFixed(6)), valor_bruto: money(net),
       icms_origem: i.origin ?? 0, icms_situacao_tributaria: i.icmsCode,
       ...(icms && (icms.base || icms.rate || icms.amount) ? { icms_modalidade_base_calculo: 3, icms_base_calculo: money(icms.base), icms_aliquota: icms.rate, icms_valor: money(icms.amount) } : {}),
       ...(doc.model === '55' ? {
@@ -112,7 +115,7 @@ export function buildFocusPayload(doc: OutgoingDocument): Json {
     ...(r?.ie ? { inscricao_estadual_destinatario: r.ie } : {}), indicador_inscricao_estadual_destinatario: r?.ieIndicator ?? 9,
     logradouro_destinatario: r?.street, numero_destinatario: r?.number, bairro_destinatario: r?.district, municipio_destinatario: r?.city, uf_destinatario: r?.uf, cep_destinatario: r?.zip,
     pais_destinatario: 'Brasil', ...(r?.phone ? { telefone_destinatario: r.phone } : {}),
-    valor_frete: money(doc.totals.freight), valor_seguro: 0, valor_desconto: 0, valor_outras_despesas: 0, valor_produtos: money(doc.totals.products), valor_total: money(doc.totals.total),
+    valor_frete: money(doc.totals.freight), valor_seguro: 0, valor_desconto: 0, valor_outras_despesas: 0, valor_produtos: money(doc.totals.products - doc.items.reduce((s, i) => s + includedIpi(i, doc.model), 0)), valor_total: money(doc.totals.total),
     modalidade_frete: doc.totals.freight > 0 ? 0 : 9,
     ...(doc.additionalInfo ? { informacoes_adicionais_contribuinte: doc.additionalInfo } : {}),
     items: itemsOf(doc), formas_pagamento: payments,

@@ -1,6 +1,6 @@
 import { buildChave } from '../chave';
 import {
-  CancelResult, ConsultResult, EventInput, EventResult, FiscalEnvironment, FiscalProvider, InutInput, OutgoingDocument, ProviderCtx, TransmitInput, TransmitResult, ValidationIssue,
+  CancelResult, ConsultResult, EventInput, EventResult, FiscalEnvironment, FiscalProvider, includedIpi, InutInput, OutgoingDocument, ProviderCtx, TransmitInput, TransmitResult, ValidationIssue,
 } from '../fiscal-provider';
 import { PAYMENT_CODE } from '../focus-nfe.provider';
 import * as M from './messages';
@@ -54,8 +54,9 @@ export function toNfeInput(doc: OutgoingDocument, ctx: ProviderCtx): NfeInput {
     recipient: r && (rdoc || !is65 || doc.presence !== 'COUNTER')
       ? { ...(rdoc.length === 14 ? { cnpj: rdoc } : rdoc.length === 11 ? { cpf: rdoc } : {}), name: r.name ?? '', indIEDest: r.ieIndicator, ie: r.ie, email: r.email, street: r.street ?? undefined, number: r.number ?? undefined, district: r.district ?? undefined, cMun: r.cMun ?? undefined, city: r.city ?? undefined, uf: r.uf ?? undefined, zip: r.zip ?? undefined, phone: r.phone }
       : null,
+    // IPI incluso no preço: o produto vai pelo líquido e o IPI soma de volta no vNF, que fica igual ao valor da venda.
     items: doc.items.map((i) => ({
-      line: i.line, code: i.sku, gtin: null, description: i.description, ncm: i.ncm, cfop: i.cfop.trim(), unit: i.unit, quantity: i.quantity, total: i.total,
+      line: i.line, code: i.sku, gtin: null, description: i.description, ncm: i.ncm, cfop: i.cfop.trim(), unit: i.unit, quantity: i.quantity, total: Math.round((i.total - includedIpi(i, doc.model)) * 100) / 100,
       icms: { origin: i.origin ?? 0, regime: e.regime === 3 ? 'NORMAL' : 'SN', code: i.icmsCode ?? '', base: i.tax?.icms.base, rate: i.tax?.icms.rate, amount: i.tax?.icms.amount },
       pis: { cst: i.pisCst ?? '', base: i.tax?.pis.base, rate: i.tax?.pis.rate, amount: i.tax?.pis.amount },
       cofins: { cst: i.cofinsCst ?? '', base: i.tax?.cofins.base, rate: i.tax?.cofins.rate, amount: i.tax?.cofins.amount },
@@ -115,9 +116,11 @@ export class SefazDirectProvider implements FiscalProvider {
       if (!ipi) continue;
       const label = `Item ${item.line} (${item.sku})`;
       const cst = ipi.cst?.trim() ?? '';
-      if (ipi.amount > 0) {
-        // O pedido e o pagamento não somam o IPI: a nota sairia com vNF maior que o valor pago e a SEFAZ recusaria.
-        out.push({ code: 'SEFAZ_IPI_VALUE', message: `${label}: a regra tributária cobra IPI de ${ipi.amount.toFixed(2).replace('.', ',')} (alíquota ${ipi.ratePct}%). Empresa de comércio que não é contribuinte de IPI não destaca IPI: em Fiscal → Regras tributárias, remova o IPI da regra usada nesta venda (ou deixe a alíquota em 0) e confira de novo. Se a empresa recolhe IPI (indústria ou equiparada), fale com o suporte: o valor do pedido ainda não soma o IPI.` });
+      if (ipi.amount > 0 && doc.model === '65') {
+        out.push({ code: 'SEFAZ_IPI_NFCE', message: `${label}: NFC-e não leva IPI. Emita NF-e (modelo 55) para esta venda ou tire o IPI da regra em Fiscal → Regras tributárias.` });
+      } else if (ipi.amount > 0 && !IPI_TRIB_CST.includes(cst)) {
+        // IPI com valor precisa de CST com cálculo (IPITrib); o valor vem incluso no preço do item.
+        out.push({ code: 'SEFAZ_IPI_CST', message: `${label}: a regra cobra IPI de ${ipi.amount.toFixed(2).replace('.', ',')} (alíquota ${ipi.ratePct}%), mas ${cst ? `o CST ${cst} não é de IPI tributado` : 'não tem CST de IPI'}. Em Fiscal → Regras tributárias, informe o CST do IPI (ex.: 50 — saída tributada) e confira de novo.` });
       } else if (doc.model === '55' && cst && !IPI_TRIB_CST.includes(cst) && !IPI_NT_CST.includes(cst)) {
         out.push({ code: 'SEFAZ_IPI_CST', message: `${label}: CST ${cst} de IPI inválido. Corrija em Fiscal → Regras tributárias.` });
       }

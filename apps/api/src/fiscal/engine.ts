@@ -56,7 +56,22 @@ export interface EngineInput {
   recipientKind?: string | null;
   /** Venda interestadual a consumidor final não contribuinte: exige o DIFAL da UF de destino. */
   nonContributorInterstate?: boolean;
+  /** Destinatário consumidor final: o ICMS incide também sobre o IPI. Sem a informação, assume consumidor final. */
+  finalConsumer?: boolean;
   items: EngineItem[];
+}
+
+/**
+ * IPI INCLUSO no preço de venda: o valor do item já contém o IPI, então separa produto líquido + IPI = valor do item.
+ * ipi = líquido × (1 − redução) × alíquota  →  líquido = valor ÷ (1 + (1 − redução) × alíquota).
+ */
+export function ipiIncluded(value: number, ratePct: number, baseReductionPct = 0): { net: number; base: number; amount: number } {
+  const factor = (1 - baseReductionPct / 100) * (ratePct / 100);
+  if (value <= 0 || factor <= 0) return { net: round2(value), base: round2(value * (1 - baseReductionPct / 100)), amount: 0 };
+  const net0 = value / (1 + factor);
+  const base = round2(net0 * (1 - baseReductionPct / 100));
+  const amount = round2((cents(base) * ratePct) / 10000);
+  return { net: round2(value - amount), base, amount };
 }
 
 export interface FederalTaxDefaults {
@@ -168,13 +183,24 @@ export function calculate(input: EngineInput, rules: RuleCandidate[], federal?: 
     const simple = input.regime === 'SIMPLES_NACIONAL' || input.regime === 'MEI';
     const matchesIcmsRegime = (tax?: TaxParam) => simple ? /^\d{3}$/.test(tax?.csosn?.trim() ?? '') : /^\d{2}$/.test(tax?.cst?.trim() ?? '');
     if (defaultIcms && matchesIcmsRegime(defaultIcms) && !matchesIcmsRegime(ruleIcms)) taxes.ICMS = defaultIcms;
+    // IPI incluso no preço: separado do valor do produto (sem o frete, que não faz parte do preço do item).
+    const ipiP = taxes.IPI && (taxes.IPI.kind ?? 'PERCENT') === 'PERCENT' && (taxes.IPI.ratePct ?? 0) > 0 ? taxes.IPI : undefined;
+    const ipi = ipiP ? ipiIncluded(item.value - (item.discount ?? 0), ipiP.ratePct ?? 0, ipiP.baseReductionPct ?? 0) : undefined;
     for (const [code, p] of Object.entries(taxes)) {
       if ((p.kind ?? 'PERCENT') !== 'PERCENT') {
         pendencies.push({ code: 'UNSUPPORTED_TAX', itemKey: item.key, message: `${code} (${p.kind}) exige base ou margem específica e ainda não é calculado pelo motor.` });
         blocked = true;
         continue;
       }
-      const gross = item.value - (item.discount ?? 0) + (cfg.includeFreightInBase ? item.freight ?? 0 : 0);
+      if (code === 'IPI' && ipi) {
+        res.taxes.IPI = { ...(p.cst ? { cst: p.cst } : {}), base: ipi.base, ratePct: p.ratePct ?? 0, amount: ipi.amount };
+        res.totalTax = round2(res.totalTax + ipi.amount);
+        totals.IPI = round2((totals.IPI ?? 0) + ipi.amount);
+        continue;
+      }
+      // Com IPI incluso, a base dos demais tributos é o produto líquido; o ICMS de consumidor final continua sobre o valor com IPI.
+      const ipiOut = ipi && !(code === 'ICMS' && input.finalConsumer !== false) ? ipi.amount : 0;
+      const gross = item.value - (item.discount ?? 0) - ipiOut + (cfg.includeFreightInBase ? item.freight ?? 0 : 0);
       const base = round2(gross * (1 - (p.baseReductionPct ?? 0) / 100));
       const rate = p.ratePct ?? 0;
       const amount = round2((cents(base) * rate) / 10000);

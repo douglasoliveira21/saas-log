@@ -6,6 +6,18 @@ export const FISCAL_PROVIDER = Symbol('FISCAL_PROVIDER');
 export type FiscalEnvironment = 'HOMOLOGACAO' | 'PRODUCAO';
 export type FiscalModel = '55' | '65';
 
+/** CSTs de IPI com cálculo (grupo IPITrib). */
+export const IPI_TAXED_CST = ['00', '49', '50', '99'];
+
+/**
+ * IPI incluso no preço (NF-e): o valor do item já contém o IPI calculado pelo motor fiscal.
+ * Devolve quanto do valor do item é IPI; o produto vai na nota pelo líquido (valor − IPI), e o total não muda.
+ */
+export function includedIpi(item: { taxes?: Record<string, { cst?: string; amount: number }> }, model: FiscalModel): number {
+  const ipi = item.taxes?.IPI;
+  return model === '55' && ipi && IPI_TAXED_CST.includes(ipi.cst?.trim() ?? '') && ipi.amount > 0 ? ipi.amount : 0;
+}
+
 /** Credenciais e identificação do estabelecimento para uma chamada (o token vem decifrado, nunca é registrado em log). */
 export interface ProviderCtx {
   tenantId: string;

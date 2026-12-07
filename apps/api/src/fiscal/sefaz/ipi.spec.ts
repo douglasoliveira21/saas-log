@@ -1,7 +1,36 @@
+import { calculate, ipiIncluded, RuleCandidate } from '../engine';
 import { OutgoingDocument, ProviderCtx } from '../fiscal-provider';
 import { buildNfeXml } from './nfe-builder';
 import { base } from './sefaz.spec';
-import { SefazDirectProvider } from './sefaz-direct.provider';
+import { SefazDirectProvider, toNfeInput } from './sefaz-direct.provider';
+
+describe('IPI incluso no preço: cálculo', () => {
+  it('separa 60,00 com IPI de 2% em 58,82 de produto + 1,18 de IPI', () => {
+    expect(ipiIncluded(60, 2)).toEqual({ net: 58.82, base: 58.82, amount: 1.18 });
+  });
+  it('produto + IPI sempre fecha com o valor do item, sem perder centavo', () => {
+    for (const v of [0.01, 1, 9.99, 33.33, 100, 1234.56]) for (const r of [1, 2, 3.25, 5, 10, 15]) {
+      const x = ipiIncluded(v, r);
+      expect(Math.round((x.net + x.amount) * 100)).toBe(Math.round(v * 100));
+    }
+  });
+  it('sem alíquota não separa nada', () => { expect(ipiIncluded(60, 0)).toEqual({ net: 60, base: 60, amount: 0 }); });
+
+  it('motor: IPI incluso; PIS/COFINS sobre o líquido; ICMS sobre o valor com IPI só para consumidor final', () => {
+    const rule = {
+      ruleId: 'r1', name: 'Venda MG', operation: 'SALE', originUf: 'MG', destUf: 'MG', ncmPrefix: null, regime: null, productOrigin: null, recipientKind: null, priority: 0,
+      version: { id: 'v1', version: 1, validFrom: new Date('2026-01-01'), validTo: null, sourceReference: 'Referência fiscal 12/2026', config: { cfop: '5102', taxes: { ICMS: { cst: '00', ratePct: 18 }, IPI: { cst: '50', ratePct: 2 }, PIS: { cst: '01', ratePct: 1.65 }, COFINS: { cst: '01', ratePct: 7.6 } } } },
+    } as unknown as RuleCandidate;
+    const input = { operation: 'SALE' as const, date: new Date('2026-12-07'), originUf: 'MG', destUf: 'MG', regime: 'LUCRO_REAL', items: [{ key: 'a', ncm: '73181500', value: 60 }] };
+    const final = calculate({ ...input, finalConsumer: true }, [rule]).items[0].taxes;
+    expect(final.IPI).toMatchObject({ base: 58.82, amount: 1.18 });
+    expect(final.PIS.base).toBe(58.82);
+    expect(final.COFINS.base).toBe(58.82);
+    expect(final.ICMS).toMatchObject({ base: 60, amount: 10.8 });
+    const reseller = calculate({ ...input, finalConsumer: false }, [rule]).items[0].taxes;
+    expect(reseller.ICMS.base).toBe(58.82);
+  });
+});
 import { validateAgainst } from './xsd';
 
 describe('IPI na emissão direta: XML', () => {
@@ -46,11 +75,25 @@ describe('IPI na emissão direta: validação', () => {
   } as unknown as OutgoingDocument);
   const codes = async (d: OutgoingDocument, c = ctx()) => (await new SefazDirectProvider().validate(d, c)).map((i) => i.code);
 
-  it('IPI com valor bloqueia com mensagem que diz onde corrigir (não mais "use o provedor nacional")', async () => {
-    const issues = await new SefazDirectProvider().validate(doc({ cst: '50', base: 100, ratePct: 5, amount: 5 }), ctx());
-    expect(issues.map((i) => i.code)).toContain('SEFAZ_IPI_VALUE');
-    expect(issues.map((i) => i.code)).not.toContain('SEFAZ_TAX_UNMAPPED');
-    expect(issues.find((i) => i.code === 'SEFAZ_IPI_VALUE')!.message).toMatch(/Fiscal → Regras tributárias/);
+  it('IPI com valor e CST 50 na NF-e não bloqueia (IPI incluso no preço)', async () => {
+    const c = await codes(doc({ cst: '50', base: 58.82, ratePct: 2, amount: 1.18 }));
+    expect(c.filter((x) => x.startsWith('SEFAZ_IPI') || x === 'SEFAZ_TAX_UNMAPPED')).toEqual([]);
+  });
+
+  it('IPI com valor: sem CST pede o CST; na NFC-e pede NF-e', async () => {
+    const noCst = await new SefazDirectProvider().validate(doc({ base: 58.82, ratePct: 2, amount: 1.18 }), ctx());
+    expect(noCst.find((i) => i.code === 'SEFAZ_IPI_CST')!.message).toMatch(/informe o CST do IPI/);
+    expect(await codes(doc({ cst: '50', base: 58.82, ratePct: 2, amount: 1.18 }, '65'), ctx('65'))).toContain('SEFAZ_IPI_NFCE');
+  });
+
+  it('IPI incluso: o produto vai pelo líquido e o vNF fica igual ao valor da venda (60,00 = 58,82 + 1,18)', () => {
+    const d = doc({ cst: '50', base: 58.82, ratePct: 2, amount: 1.18 });
+    d.items[0].total = 60; d.items[0].unitValue = 60; d.totals = { products: 60, freight: 0, total: 60 }; d.payments = [{ method: 'CASH', amount: 60 }];
+    d.accessKey = '31261145723174000110550010000000011000000010';
+    const xml = buildNfeXml(toNfeInput(d, ctx()));
+    expect(xml).toContain('<vProd>58.82</vProd>');
+    expect(xml).toContain('<vIPI>1.18</vIPI><vIPIDevol>');
+    expect(xml).toContain('<vNF>60.00</vNF>');
   });
 
   it('IPI sem valor (alíquota 0) não bloqueia a nota', async () => {

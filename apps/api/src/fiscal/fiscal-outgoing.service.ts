@@ -285,6 +285,8 @@ export class FiscalOutgoingService implements OnModuleInit {
       operation, date: new Date(), originUf: est.state, destUf: cust.state ?? (model === '65' ? est.state : null), regime: est.company.taxRegime, recipientKind: null,
       // mesma condição que a nota usa: outro estado + destinatário sem inscrição estadual (não contribuinte, indIEDest 9)
       nonContributorInterstate: model === '55' && operation === 'SALE' && !!est.state && !!cust.state && est.state !== cust.state.toUpperCase() && !contributorIe(cust.stateRegistration),
+      // consumidor final: o ICMS incide sobre o valor com IPI (IPI incluso no preço)
+      finalConsumer: cust.kind === 'PF' || model === '65' || !contributorIe(cust.stateRegistration),
       items: doc.items.map((i) => ({ key: String(i.line), ncm: i.ncm, productOrigin: i.product?.taxOrigin ?? null, value: Number(i.totalValue) })),
     }, est.company.id);
     for (const p of out.pendencies) add('BLOCKING', `TAX_${p.code}`, p.itemKey ? `Item ${p.itemKey}: ${p.message}` : p.message);
