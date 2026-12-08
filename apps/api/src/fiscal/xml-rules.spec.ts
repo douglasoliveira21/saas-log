@@ -1,4 +1,4 @@
-import { reportCsv, ruleReport, stRetainedConsistent, stRetainedFromXmls } from './xml-rules';
+import { proposeRules, reportCsv, RuleCombo, ruleReport, stRetainedConsistent, stRetainedFromXmls } from './xml-rules';
 
 const note = (n: number, items: string, ide = '<tpNF>1</tpNF><finNFe>1</finNFe><tpAmb>1</tpAmb>') =>
   `<nfeProc><NFe><infNFe Id="NFe${String(n).padStart(44, '0')}"><ide><mod>55</mod><dhEmi>2026-11-0${n}T10:00:00-03:00</dhEmi>${ide}</ide>` +
@@ -38,5 +38,28 @@ describe('regras a partir de XMLs autorizados', () => {
     expect(stRetainedConsistent({ base: 14.25, pct: 25, substitute: 315.76, value: 2.58, fcpPct: 2 })).toBe(false);
     // nota mais nova zerada não apaga a referência
     expect(stRetainedFromXmls([note(3, det(5, '0.00', '0', '0')), note(2, det(10, '120.00', '10.56', '21.84'))]).get('77')?.perUnit.base).toBe(12);
+  });
+
+  it('propõe a regra geral para as 27 UFs e regra por NCM só onde o Alkord emitiu diferente', () => {
+    const c = (ncm: string, cfop: string, icms: string, icmsAliq: string, pis: string, items: number, dest = 'MG'): RuleCombo => ({
+      modelo: '55', ufOrigem: 'MG', ufDestino: dest, ncm, cest: '', origem: '0', cfop, icms, icmsAliq, pisCst: pis, pisAliq: pis === '01' ? '1.65' : '', cofinsCst: pis,
+      cofinsAliq: pis === '01' ? '7.6' : '', ipiCst: '', ipiAliq: '', items, notes: 1, lastIssued: '2026-12-01', example: 'x',
+    });
+    const rules = proposeRules([
+      c('04090000', '5102', '00', '18', '01', 50),
+      c('24022000', '5405', '60', '', '05', 90), c('24022000', '5102', '00', '18', '01', 3),
+      c('17041000', '5102', '00', '0', '01', 9),
+      c('04090000', '5910', '60', '', '01', 99), // bonificação não entra
+      c('04090000', '6102', '00', '12', '01', 7, 'SP'),
+    ], 'MG');
+    const general = rules.filter((r) => !r.ncmPrefix);
+    expect(general).toHaveLength(27);
+    expect(general.find((r) => r.destUf === 'MG')).toMatchObject({ cfop: '5102', taxes: { ICMS: { cst: '00', ratePct: 18 }, PIS: { cst: '01', ratePct: 1.65 }, COFINS: { cst: '01', ratePct: 7.6 } } });
+    expect(general.find((r) => r.destUf === 'SP')).toMatchObject({ cfop: '6102', taxes: { ICMS: { ratePct: 12 } } });
+    expect(general.find((r) => r.destUf === 'BA')).toMatchObject({ cfop: '6102', taxes: { ICMS: { ratePct: 7 } } });
+    const byNcm = rules.filter((r) => r.ncmPrefix);
+    expect(byNcm.map((r) => r.ncmPrefix)).toEqual(['17041000', '24022000']);
+    expect(byNcm[1]).toMatchObject({ destUf: 'MG', cfop: '5405', taxes: { ICMS: { cst: '60', ratePct: 0 }, PIS: { cst: '05', ratePct: 0 } }, items: 90, otherItems: 3, needsReview: false });
+    expect(byNcm[0]).toMatchObject({ needsReview: true });
   });
 });

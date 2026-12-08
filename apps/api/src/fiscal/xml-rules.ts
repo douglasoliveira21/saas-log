@@ -120,3 +120,93 @@ export function stRetainedFromXmls(xmls: Iterable<string>): Map<string, StRetain
   }
   return out;
 }
+
+// ───────────── proposta de regras a partir do relatório ─────────────
+
+export const UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO'];
+const SOUTH_SOUTHEAST = ['MG', 'PR', 'RJ', 'RS', 'SC', 'SP']; // sem o ES
+/** Alíquota interestadual (produto nacional): 7% do Sul/Sudeste para Norte, Nordeste, Centro-Oeste e ES; senão 12%. */
+export const interstateRate = (from: string, to: string) => (SOUTH_SOUTHEAST.includes(from) && !SOUTH_SOUTHEAST.includes(to) ? 7 : 12);
+
+export interface ProposedTax { cst?: string; csosn?: string; ratePct: number }
+export interface ProposedRule {
+  name: string;
+  originUf: string;
+  destUf: string;
+  ncmPrefix: string | null;
+  cfop: string;
+  taxes: Record<string, ProposedTax>;
+  /** Itens das notas do Alkord que seguiram esta combinação (0 nas UFs sem venda). */
+  items: number;
+  /** Itens do mesmo NCM que o Alkord emitiu de outro jeito (a regra por NCM vale para todos eles). */
+  otherItems: number;
+  warnings: string[];
+  /** Não aprovar sem o contador olhar (ex.: CST 00 com alíquota 0%). */
+  needsReview: boolean;
+}
+
+const SALE_CFOPS = ['5102', '5405'];
+
+function comboTaxes(c: RuleCombo): Record<string, ProposedTax> {
+  const icms = c.icms.length === 3 ? { csosn: c.icms } : { cst: c.icms };
+  const taxes: Record<string, ProposedTax> = { ICMS: { ...icms, ratePct: Number(c.icmsAliq || 0) } };
+  if (c.pisCst) taxes.PIS = { cst: c.pisCst, ratePct: Number(c.pisAliq || 0) };
+  if (c.cofinsCst) taxes.COFINS = { cst: c.cofinsCst, ratePct: Number(c.cofinsAliq || 0) };
+  return taxes;
+}
+const signature = (c: RuleCombo) => JSON.stringify([c.cfop, comboTaxes(c)]);
+
+/**
+ * Monta as regras de VENDA a partir do que o sistema anterior emitiu dentro da UF de origem (CFOP 5102 e 5405):
+ * - regra geral: a combinação mais usada no CFOP 5102, repetida para as 27 UFs (fora do estado: CFOP 6102 e ICMS interestadual 12%/7%);
+ * - uma regra por NCM, dentro do estado, quando a combinação mais usada daquele NCM é diferente da geral (ex.: ST com CFOP 5405 e CST 60).
+ * Bonificação, venda fora do estabelecimento etc. ficam de fora. É proposta: quem aprova é o contador.
+ */
+export function proposeRules(combos: RuleCombo[], originUf: string): ProposedRule[] {
+  const inside = combos.filter((c) => c.ufOrigem === originUf && c.ufDestino === originUf && SALE_CFOPS.includes(c.cfop) && c.icms && c.ncm);
+  const bySig = new Map<string, { combo: RuleCombo; items: number }>();
+  for (const c of inside.filter((x) => x.cfop === '5102')) {
+    const s = signature(c);
+    const cur = bySig.get(s) ?? { combo: c, items: 0 };
+    cur.items += c.items;
+    bySig.set(s, cur);
+  }
+  const general = [...bySig.values()].sort((a, b) => b.items - a.items)[0];
+  if (!general) return [];
+  const generalSig = signature(general.combo);
+  const out: ProposedRule[] = [];
+  const g = general.combo;
+  const gTaxes = comboTaxes(g);
+  for (const uf of UFS) {
+    const same = uf === originUf;
+    const taxes = same ? gTaxes : { ...gTaxes, ...(gTaxes.ICMS.cst ? { ICMS: { ...gTaxes.ICMS, ratePct: interstateRate(originUf, uf) } } : {}) };
+    out.push({ name: `Venda — ${originUf}→${uf}`, originUf, destUf: uf, ncmPrefix: null, cfop: same ? g.cfop : `6${g.cfop.slice(1)}`, taxes, items: same ? general.items : 0, otherItems: 0, warnings: [], needsReview: false });
+  }
+
+  const byNcm = new Map<string, Map<string, { combo: RuleCombo; items: number }>>();
+  for (const c of inside) {
+    const m = byNcm.get(c.ncm) ?? new Map();
+    const s = signature(c);
+    const cur = m.get(s) ?? { combo: c, items: 0 };
+    cur.items += c.items;
+    m.set(s, cur);
+    byNcm.set(c.ncm, m);
+  }
+  for (const [ncm, m] of [...byNcm].sort(([a], [b]) => a.localeCompare(b))) {
+    const ranked = [...m.entries()].sort((a, b) => b[1].items - a[1].items);
+    const [topSig, top] = ranked[0];
+    if (topSig === generalSig) continue;
+    const otherItems = ranked.slice(1).reduce((s, [, v]) => s + v.items, 0);
+    const taxes = comboTaxes(top.combo);
+    const warnings: string[] = [];
+    if (otherItems) warnings.push(`${otherItems} item(ns) deste NCM saíram de outro jeito no Alkord`);
+    const zeroIcms = taxes.ICMS.cst === '00' && !taxes.ICMS.ratePct;
+    if (zeroIcms) warnings.push('ICMS CST 00 com alíquota 0%: confira com o contador');
+    const st = ['60', '500'].includes(top.combo.icms);
+    out.push({
+      name: `Venda ${st ? 'com ST ' : ''}NCM ${ncm}${top.combo.cest ? ` (CEST ${top.combo.cest})` : ''} — ${originUf}→${originUf}`,
+      originUf, destUf: originUf, ncmPrefix: ncm, cfop: top.combo.cfop, taxes, items: top.items, otherItems, warnings, needsReview: zeroIcms,
+    });
+  }
+  return out;
+}

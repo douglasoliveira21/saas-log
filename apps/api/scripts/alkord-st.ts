@@ -12,6 +12,7 @@
 import { PrismaClient } from '@prisma/client';
 import { PrismaService } from '../src/prisma/prisma.service';
 import { loadEnv } from '../src/config/app.config';
+import { alkordInvoices } from './alkord-api';
 import { stRetainedConsistent, stRetainedFromXmls } from '../src/fiscal/xml-rules';
 import { matchProduct } from './alkord-match';
 
@@ -24,28 +25,6 @@ const apply = process.argv.includes('--apply');
 const overwrite = process.argv.includes('--overwrite');
 const FIELDS = ['stRetBase', 'stRetPct', 'stRetSubstitute', 'stRetValue', 'stRetFcpPct'] as const;
 
-async function invoices(): Promise<string[]> {
-  const out: string[] = [];
-  for (let start = 0; ;) {
-    const url = new URL('https://api.alkord.com.br/notas_fiscais_emitidas');
-    url.searchParams.set('registro_inicial', String(start));
-    url.searchParams.set('numero_registros', '100');
-    let r: Response | undefined;
-    for (let attempt = 0; attempt < 5; attempt++) {
-      r = await fetch(url, { headers: { 'application-key': key!, 'application-secret': secret! }, signal: AbortSignal.timeout(60_000) });
-      if (r.ok || ![429, 500, 502, 503, 504].includes(r.status)) break;
-      await new Promise((resolve) => setTimeout(resolve, 1000 * (attempt + 1)));
-    }
-    if (!r?.ok) throw new Error(`Alkord /notas_fiscais_emitidas: HTTP ${r?.status}`);
-    const page = (await r.json()) as { TOTAL_REGISTROS?: number; REGISTROS?: { SITUACAO?: string; NFE?: { XML?: string } }[] };
-    const rows = page.REGISTROS ?? [];
-    for (const row of rows) if (row.SITUACAO === 'E' && row.NFE?.XML) out.push(String(row.NFE.XML));
-    start += rows.length;
-    if (!rows.length || start >= Number(page.TOTAL_REGISTROS ?? start)) return out;
-    if (start % 1000 === 0) console.error(`lendo notas do Alkord: ${start}/${page.TOTAL_REGISTROS}`);
-  }
-}
-
 async function main() {
   if (!key || !secret) throw new Error('Defina ALKORD_APP_KEY e ALKORD_APP_SECRET no ambiente (não grave as chaves em arquivos).');
   const direct = new PrismaClient({ datasources: { db: { url: process.env.DIRECT_URL ?? process.env.DATABASE_URL } } });
@@ -56,7 +35,7 @@ async function main() {
   await direct.$disconnect();
   if (!owner) throw new Error('A empresa não possui usuário proprietário.');
 
-  const source = stRetainedFromXmls(await invoices());
+  const source = stRetainedFromXmls(await alkordInvoices(key!, secret!));
   const db = new PrismaService();
   await db.$connect();
   const ctx = { tenantId: tenant.id, userId: owner.userId };
