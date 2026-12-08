@@ -47,6 +47,8 @@ export interface OutgoingItem {
   origin: number | null;
   /** CEST do produto; só vai na nota em item com substituição tributária (CSOSN 500 / CST 60). */
   cest?: string | null;
+  /** ICMS-ST cobrado antes (CST 60 / CSOSN 500): valores já multiplicados pela quantidade do item. */
+  stRetained?: StRetained | null;
   /** Códigos vindos do motor tributário (regras fiscais aprovadas). */
   icmsCode: string | null; // CSOSN (Simples) ou CST
   pisCst: string | null;
@@ -62,6 +64,19 @@ export interface OutgoingItem {
 
 /** ICMS cobrado antes por substituição tributária: a SEFAZ exige o CEST no item (rejeição 806). */
 export const isIcmsStCode = (code: string | null | undefined) => ['60', '500'].includes(code?.trim() ?? '');
+
+export interface StRetained { base: number; pct: number; substitute: number; value: number; fcpPct: number; fcpValue: number }
+type Num = number | string | { toString(): string } | null | undefined;
+const r2 = (n: number) => Math.round(n * 100) / 100;
+
+/** Valores do ST retido do item: por unidade (cadastro do produto) × quantidade. Sem base, alíquota e ICMS retido não há grupo. */
+export function stRetainedFor(p: { stRetBase?: Num; stRetPct?: Num; stRetSubstitute?: Num; stRetValue?: Num; stRetFcpPct?: Num } | null | undefined, quantity: number): StRetained | null {
+  const n = (v: Num) => (v === null || v === undefined || v === '' ? null : Number(v.toString()));
+  const base = n(p?.stRetBase); const pct = n(p?.stRetPct); const value = n(p?.stRetValue);
+  if (base === null || pct === null || value === null || !(quantity > 0)) return null;
+  const b = r2(base * quantity); const fcpPct = n(p?.stRetFcpPct) ?? 0;
+  return { base: b, pct, substitute: r2((n(p?.stRetSubstitute) ?? 0) * quantity), value: r2(value * quantity), fcpPct, fcpValue: r2((b * fcpPct) / 100) };
+}
 
 /** Documento de saída neutro (não depende do provedor); cada provedor converte para o seu formato. */
 export interface OutgoingDocument {
@@ -117,7 +132,7 @@ export type CancelResult = { kind: 'CANCELLED'; statusCode: string; xmlPath?: st
 export interface EventInput { kind: 'CCE' | 'MANIFEST'; accessKey: string; ref?: string; seq: number; text?: string; action?: 'CIENCIA' | 'CONFIRMACAO' | 'DESCONHECIMENTO' | 'NAO_REALIZADA'; cnpj: string }
 export type EventResult = { kind: 'REGISTERED'; statusCode: string; protocol: string } | { kind: 'REJECTED'; statusCode: string; reason: string } | { kind: 'UNAVAILABLE'; reason: string };
 
-export interface ValidationIssue { code: string; message: string }
+export interface ValidationIssue { code: string; message: string; /** padrão: impede a emissão */ severity?: 'BLOCKING' | 'WARNING' }
 
 export interface FiscalProvider {
   readonly name: string;

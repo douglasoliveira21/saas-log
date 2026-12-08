@@ -22,7 +22,7 @@ export interface NfeItem {
   total: number;
   freight?: number;
   /** ICMS: 'SN' (Simples Nacional, CSOSN) ou 'NORMAL' (CST). */
-  icms: { origin: number; regime: 'SN' | 'NORMAL'; code: string; base?: number; rate?: number; amount?: number };
+  icms: { origin: number; regime: 'SN' | 'NORMAL'; code: string; base?: number; rate?: number; amount?: number; stRetained?: { base: number; pct: number; substitute: number; value: number; fcpPct: number; fcpValue: number } | null };
   pis: { cst: string; base?: number; rate?: number; amount?: number };
   cofins: { cst: string; base?: number; rate?: number; amount?: number };
   rtcRates?: { uf: number; municipal: number; cbs: number };
@@ -85,18 +85,25 @@ export function allocateFreight(totals: number[], freight: number): number[] {
   return parts.map((p) => p / 100);
 }
 
+/** Grupo do ICMS-ST cobrado antes (ordem do leiaute: base, alíquota, ICMS do substituto, ICMS retido; depois o FCP). */
+function stRetXml(st: NfeItem['icms']['stRetained']): string {
+  if (!st) return '';
+  const fcp = st.fcpPct > 0 ? `<vBCFCPSTRet>${dec(st.base)}</vBCFCPSTRet><pFCPSTRet>${dec(st.fcpPct, 4)}</pFCPSTRet><vFCPSTRet>${dec(st.fcpValue)}</vFCPSTRet>` : '';
+  return `<vBCSTRet>${dec(st.base)}</vBCSTRet><pST>${dec(st.pct, 4)}</pST><vICMSSubstituto>${dec(st.substitute)}</vICMSSubstituto><vICMSSTRet>${dec(st.value)}</vICMSSTRet>${fcp}`;
+}
+
 function icmsXml(i: NfeItem['icms']): string {
   i = { ...i, code: i.code.trim() };
   const o = tag('orig', i.origin);
   if (i.regime === 'SN') {
     if (['102', '103', '300', '400'].includes(i.code)) return `<ICMS><ICMSSN102>${o}<CSOSN>${i.code}</CSOSN></ICMSSN102></ICMS>`;
     // ST já recolhida antes (revenda do substituído): sem destaque; os valores retidos são opcionais no leiaute
-    if (i.code === '500') return `<ICMS><ICMSSN500>${o}<CSOSN>500</CSOSN></ICMSSN500></ICMS>`;
+    if (i.code === '500') return `<ICMS><ICMSSN500>${o}<CSOSN>500</CSOSN>${stRetXml(i.stRetained)}</ICMSSN500></ICMS>`;
     throw new Error(`CSOSN ${i.code} ainda não suportado pelo conector direto (suportados: 102, 103, 300, 400, 500).`);
   }
   if (i.code === '00') return `<ICMS><ICMS00>${o}<CST>00</CST><modBC>3</modBC><vBC>${dec(i.base ?? 0)}</vBC><pICMS>${dec(i.rate ?? 0, 4)}</pICMS><vICMS>${dec(i.amount ?? 0)}</vICMS></ICMS00></ICMS>`;
   if (['40', '41', '50'].includes(i.code)) return `<ICMS><ICMS40>${o}<CST>${i.code}</CST></ICMS40></ICMS>`;
-  if (i.code === '60') return `<ICMS><ICMS60>${o}<CST>60</CST></ICMS60></ICMS>`;
+  if (i.code === '60') return `<ICMS><ICMS60>${o}<CST>60</CST>${stRetXml(i.stRetained)}</ICMS60></ICMS>`;
   throw new Error(`CST ${i.code} de ICMS ainda não suportado pelo conector direto (suportados: 00, 40, 41, 50, 60).`);
 }
 
@@ -207,7 +214,7 @@ export function buildNfeXml(n: NfeInput): string {
 
   const pag = `<pag>${n.payments.map((p) => `<detPag>${tag('tPag', p.tPag)}${p.tPag === '99' ? '<xPag>Outros</xPag>' : ''}${tag('vPag', dec(p.vPag))}${['03', '04'].includes(p.tPag) ? '<card><tpIntegra>2</tpIntegra></card>' : ''}</detPag>`).join('')}</pag>`;
 
-  const total = `<total><ICMSTot><vBC>${dec(vBC)}</vBC><vICMS>${dec(vICMS)}</vICMS><vICMSDeson>0.00</vICMSDeson>${n.items.some((i) => i.difal) ? `<vFCPUFDest>${dec(sum((i) => i.difal?.fcpAmount ?? 0))}</vFCPUFDest><vICMSUFDest>${dec(sum((i) => i.difal?.amount ?? 0))}</vICMSUFDest><vICMSUFRemet>0.00</vICMSUFRemet>` : ''}<vFCP>0.00</vFCP><vBCST>0.00</vBCST><vST>0.00</vST><vFCPST>0.00</vFCPST><vFCPSTRet>0.00</vFCPSTRet><vProd>${dec(vProd)}</vProd><vFrete>${dec(vFrete)}</vFrete><vSeg>0.00</vSeg><vDesc>0.00</vDesc><vII>0.00</vII><vIPI>${dec(vIPI)}</vIPI><vIPIDevol>0.00</vIPIDevol><vPIS>${dec(vPIS)}</vPIS><vCOFINS>${dec(vCOFINS)}</vCOFINS><vOutro>0.00</vOutro><vNF>${dec(vNF)}</vNF></ICMSTot>${rtcTotalXml(rtc, vNF)}</total>`;
+  const total = `<total><ICMSTot><vBC>${dec(vBC)}</vBC><vICMS>${dec(vICMS)}</vICMS><vICMSDeson>0.00</vICMSDeson>${n.items.some((i) => i.difal) ? `<vFCPUFDest>${dec(sum((i) => i.difal?.fcpAmount ?? 0))}</vFCPUFDest><vICMSUFDest>${dec(sum((i) => i.difal?.amount ?? 0))}</vICMSUFDest><vICMSUFRemet>0.00</vICMSUFRemet>` : ''}<vFCP>0.00</vFCP><vBCST>0.00</vBCST><vST>0.00</vST><vFCPST>0.00</vFCPST><vFCPSTRet>${dec(sum((i) => i.icms.stRetained?.fcpValue ?? 0))}</vFCPSTRet><vProd>${dec(vProd)}</vProd><vFrete>${dec(vFrete)}</vFrete><vSeg>0.00</vSeg><vDesc>0.00</vDesc><vII>0.00</vII><vIPI>${dec(vIPI)}</vIPI><vIPIDevol>0.00</vIPIDevol><vPIS>${dec(vPIS)}</vPIS><vCOFINS>${dec(vCOFINS)}</vCOFINS><vOutro>0.00</vOutro><vNF>${dec(vNF)}</vNF></ICMSTot>${rtcTotalXml(rtc, vNF)}</total>`;
 
   const paid = n.payments.reduce((s, p) => s + Math.round(p.vPag * 100), 0);
   if (paid < Math.round(vNF * 100) && !n.returnOf) throw new Error(`O total pago (${dec(paid / 100)}) é menor que o valor da nota (${dec(vNF)}).`);

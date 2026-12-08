@@ -17,7 +17,8 @@ interface Product {
   netWeightG: number | null; grossWeightG: number | null; heightMm: number | null; widthMm: number | null; lengthMm: number | null;
   costPrice: string | null; extraCost: string | null; suggestedPrice: string | null; wholesalePrice: string | null; minPrice: string | null; targetMarginPct: string | null;
   minStock: number; maxStock: number | null; reorderPoint: number | null; leadTimeDays: number | null; locationNote: string | null;
-  ncm: string | null; cest: string | null; taxOrigin: number | null; taxUnit: string | null; taxGtin: string | null; active: boolean;
+  ncm: string | null; cest: string | null; taxOrigin: number | null;
+  stRetBase: string | null; stRetPct: string | null; stRetSubstitute: string | null; stRetValue: string | null; stRetFcpPct: string | null; taxUnit: string | null; taxGtin: string | null; active: boolean;
 }
 interface Category { id: string; name: string }
 
@@ -25,7 +26,7 @@ const SUGGESTED_ATTRS = ['Cor', 'Material', 'Acabamento', 'Tamanho', 'Voltagem',
 const TEXT = ['name', 'title', 'brand', 'model', 'mpn', 'barcode', 'shortDescription', 'description', 'locationNote', 'ncm', 'cest', 'taxGtin', 'taxUnit'] as const;
 const INTS = ['warrantyMonths', 'netWeightG', 'grossWeightG', 'heightMm', 'widthMm', 'lengthMm', 'maxStock', 'reorderPoint', 'leadTimeDays', 'taxOrigin'] as const;
 const UNITS: [string, string][] = [['UN', 'Unidade (UN)'], ['CX', 'Caixa (CX)'], ['PCT', 'Pacote (PCT)'], ['FD', 'Fardo (FD)'], ['DZ', 'Dúzia (DZ)'], ['KIT', 'Kit (KIT)'], ['PAR', 'Par (PAR)'], ['KG', 'Quilo (KG)'], ['G', 'Grama (G)'], ['L', 'Litro (L)'], ['ML', 'Mililitro (ML)'], ['M', 'Metro (M)']];
-const DECS = ['costPrice', 'extraCost', 'suggestedPrice', 'wholesalePrice', 'minPrice', 'targetMarginPct'] as const;
+const DECS = ['costPrice', 'extraCost', 'suggestedPrice', 'wholesalePrice', 'minPrice', 'targetMarginPct', 'stRetBase', 'stRetPct', 'stRetSubstitute', 'stRetValue', 'stRetFcpPct'] as const;
 
 /** Dígito verificador de GTIN/EAN (8, 12, 13 ou 14 dígitos). */
 function gtinOk(c: string) {
@@ -250,6 +251,15 @@ export default function ProdutoEditorPage() {
                 <Field id="taxOrigin" label="Origem da mercadoria (0 a 8)" hint="Padrão: 0 — Nacional. Altere somente quando a origem fiscal for diferente."><input id="taxOrigin" name="taxOrigin" type="number" min={0} max={8} defaultValue={isNew ? 0 : v('taxOrigin')} /></Field>
                 <Field id="taxUnit" label="Unidade tributável"><input id="taxUnit" name="taxUnit" maxLength={6} defaultValue={p?.taxUnit ?? ''} /></Field>
                 <Field id="taxGtin" label="GTIN tributável"><input id="taxGtin" name="taxGtin" inputMode="numeric" maxLength={14} defaultValue={p?.taxGtin ?? ''} placeholder="8 a 14 dígitos" /></Field>
+              </div>
+              <h3 style={{ margin: '16px 0 4px' }}>ST retido (ICMS cobrado antes por substituição)</h3>
+              <p className="muted" style={{ marginTop: 0 }}>Só para produto vendido com CST 60 (ou CSOSN 500). Valores <strong>por unidade da nota</strong>, como vieram na nota de compra. Vão para a nota multiplicados pela quantidade. Confirme com o contador.</p>
+              <div className="form-grid">
+                <Field id="stRetBase" label="Base do ST retido (R$ por unidade)"><input id="stRetBase" name="stRetBase" inputMode="decimal" defaultValue={v('stRetBase')} /></Field>
+                <Field id="stRetPct" label="Alíquota do consumidor final (%)"><input id="stRetPct" name="stRetPct" inputMode="decimal" defaultValue={v('stRetPct')} /></Field>
+                <Field id="stRetSubstitute" label="ICMS próprio do substituto (R$ por unidade)"><input id="stRetSubstitute" name="stRetSubstitute" inputMode="decimal" defaultValue={v('stRetSubstitute')} /></Field>
+                <Field id="stRetValue" label="ICMS-ST retido (R$ por unidade)"><input id="stRetValue" name="stRetValue" inputMode="decimal" defaultValue={v('stRetValue')} /></Field>
+                <Field id="stRetFcpPct" label="FCP retido (%)"><input id="stRetFcpPct" name="stRetFcpPct" inputMode="decimal" defaultValue={v('stRetFcpPct')} /></Field>
               </div>
             </Card>
           </fieldset>

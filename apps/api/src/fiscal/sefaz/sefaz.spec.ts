@@ -1,3 +1,4 @@
+import { stRetainedFor } from '../fiscal-provider';
 import { buildChave } from '../chave';
 import { buildNfeXml, NfeInput } from './nfe-builder';
 import { validateAgainst } from './xsd';
@@ -132,6 +133,18 @@ describe('XML da NF-e/NFC-e: casos além do Simples', () => {
       expect(xml).toContain('<CEST>0400100</CEST><CFOP>5405</CFOP>');
       expect((await validateAgainst('nfe_v4.00.xsd', sign(xml))).errors).toEqual([]);
     }
+  });
+
+  it('CST 60 com ST retido (base, alíquota, ICMS do substituto, ICMS retido e FCP) na ordem do leiaute', async () => {
+    const st = stRetainedFor({ stRetBase: '12', stRetPct: '25', stRetSubstitute: '1.056', stRetValue: '2.184', stRetFcpPct: '2' }, 10)!;
+    expect(st).toEqual({ base: 120, pct: 25, substitute: 10.56, value: 21.84, fcpPct: 2, fcpValue: 2.4 });
+    const item = base().items[0];
+    for (const [regime, code] of [['NORMAL', '60'], ['SN', '500']] as const) {
+      const xml = buildNfeXml(base({ items: [{ ...item, ncm: '24022000', cest: '0400100', cfop: '5405', icms: { origin: 0, regime, code, stRetained: st } }] }));
+      expect(xml).toContain('<vBCSTRet>120.00</vBCSTRet><pST>25.0000</pST><vICMSSubstituto>10.56</vICMSSubstituto><vICMSSTRet>21.84</vICMSSTRet><vBCFCPSTRet>120.00</vBCFCPSTRet><pFCPSTRet>2.0000</pFCPSTRet><vFCPSTRet>2.40</vFCPSTRet>');
+      expect((await validateAgainst('nfe_v4.00.xsd', sign(xml))).errors).toEqual([]);
+    }
+    expect(stRetainedFor({ stRetBase: '12', stRetPct: null, stRetValue: '2' }, 1)).toBeNull(); // incompleto: não monta grupo pela metade
   });
 
   it('CSOSN/CST não suportados são recusados com mensagem clara (nunca viram XML errado)', () => {

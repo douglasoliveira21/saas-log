@@ -62,6 +62,10 @@ function itemsOf(doc: OutgoingDocument): Json[] {
       unidade_comercial: i.unit, unidade_tributavel: i.unit, quantidade_comercial: qty(i.quantity), quantidade_tributavel: qty(i.quantity),
       valor_unitario_comercial: Number(unit.toFixed(6)), valor_unitario_tributavel: Number(unit.toFixed(6)), valor_bruto: money(net),
       icms_origem: i.origin ?? 0, icms_situacao_tributaria: i.icmsCode,
+      ...(i.stRetained ? {
+        icms_base_calculo_retido_st: money(i.stRetained.base), icms_aliquota_final: i.stRetained.pct, icms_valor_substituto: money(i.stRetained.substitute), icms_valor_retido_st: money(i.stRetained.value),
+        ...(i.stRetained.fcpPct > 0 ? { fcp_base_calculo_retido_st: money(i.stRetained.base), fcp_percentual_retido_st: i.stRetained.fcpPct, fcp_valor_retido_st: money(i.stRetained.fcpValue) } : {}),
+      } : {}),
       ...(icms && (icms.base || icms.rate || icms.amount) ? { icms_modalidade_base_calculo: 3, icms_base_calculo: money(icms.base), icms_aliquota: icms.rate, icms_valor: money(icms.amount) } : {}),
       ...(doc.model === '55' ? {
         pis_situacao_tributaria: i.pisCst, cofins_situacao_tributaria: i.cofinsCst, inclui_no_total: 1,

@@ -11,7 +11,7 @@ import { buildChave } from './chave';
 import { returnCfop } from './return-cfop';
 import { renderDanfce, renderDanfe } from './danfe';
 import { ENGINE_VERSION, EngineOutput } from './engine';
-import { FISCAL_PROVIDER, FiscalEnvironment, FiscalModel, FiscalProvider, OutgoingDocument, ProviderCtx, RemoteDoc, isIcmsStCode } from './fiscal-provider';
+import { FISCAL_PROVIDER, FiscalEnvironment, FiscalModel, FiscalProvider, OutgoingDocument, ProviderCtx, RemoteDoc, isIcmsStCode, stRetainedFor } from './fiscal-provider';
 import { ProviderContextService } from './fiscal-provider.router';
 import { IbgeService } from './sefaz/ibge';
 import { nfeProc } from './sefaz/messages';
@@ -301,7 +301,7 @@ export class FiscalOutgoingService implements OnModuleInit {
     if (this.provider.isConfigured(pc) && this.provider.validate) {
       const items = await tx.fiscalDocumentItem.findMany({ where: { documentId: docId, tenantId: ctx.tenantId! }, orderBy: { line: 'asc' } });
       const built = this.buildDocument({ ...doc, items: items.map((i) => ({ ...i, product: doc.items.find((x) => x.line === i.line)?.product ?? null })) }, est, cust, model, env);
-      for (const v of await this.provider.validate(built, pc)) add('BLOCKING', v.code, v.message);
+      for (const v of await this.provider.validate(built, pc)) add(v.severity ?? 'BLOCKING', v.code, v.message);
     }
     const calc = await tx.taxCalculation.create({
       data: {
@@ -389,7 +389,7 @@ export class FiscalOutgoingService implements OnModuleInit {
   /** Monta o documento neutro (a partir do que o motor tributário gravou nos itens) que o provedor converte para o formato dele. */
   private buildDocument(
     doc: { id: string; number?: number | null; series?: number | null; accessKey?: string | null; salesOrder: { channel: string; notes: string | null; number: number } | null; issuedAt: Date | null; totalProducts: Prisma.Decimal | null; totalFreight: Prisma.Decimal | null; totalInvoice: Prisma.Decimal | null; providerState: Prisma.JsonValue;
-           items: { line: number; supplierCode: string | null; description: string; ncm: string | null; cfop: string | null; unit: string | null; quantity: Prisma.Decimal; unitValue: Prisma.Decimal; totalValue: Prisma.Decimal; declaredTax: Prisma.JsonValue; product: { taxOrigin: number | null; cest: string | null } | null }[] },
+           items: { line: number; supplierCode: string | null; description: string; ncm: string | null; cfop: string | null; unit: string | null; quantity: Prisma.Decimal; unitValue: Prisma.Decimal; totalValue: Prisma.Decimal; declaredTax: Prisma.JsonValue; product: ({ taxOrigin: number | null; cest: string | null } & Parameters<typeof stRetainedFor>[0]) | null }[] },
     est: Prisma.EstablishmentGetPayload<{ include: { company: true } }>,
     cust: Prisma.CustomerGetPayload<object>, model: FiscalModel, environment: FiscalEnvironment,
   ): OutgoingDocument {
@@ -417,6 +417,7 @@ export class FiscalOutgoingService implements OnModuleInit {
         line: i.line, sku: i.supplierCode ?? String(i.line), description: i.description, ncm: i.ncm ?? '', cfop: i.cfop ?? '', unit: i.unit ?? 'UN', quantity: Number(i.quantity), unitValue: Number(i.unitValue), total: Number(i.totalValue),
         origin: i.product?.taxOrigin ?? null,
         cest: isIcmsStCode(taxOf(i, 'ICMS')?.csosn ?? taxOf(i, 'ICMS')?.cst) ? i.product?.cest ?? null : null,
+        stRetained: isIcmsStCode(taxOf(i, 'ICMS')?.csosn ?? taxOf(i, 'ICMS')?.cst) ? stRetainedFor(i.product, Number(i.quantity)) : null,
         icmsCode: taxOf(i, 'ICMS')?.csosn ?? taxOf(i, 'ICMS')?.cst ?? null, pisCst: taxOf(i, 'PIS')?.cst ?? null, cofinsCst: taxOf(i, 'COFINS')?.cst ?? null,
         taxAmounts: { icms: taxOf(i, 'ICMS')?.amount ?? 0, pis: taxOf(i, 'PIS')?.amount ?? 0, cofins: taxOf(i, 'COFINS')?.amount ?? 0 },
         tax: { icms: det(i, 'ICMS'), pis: det(i, 'PIS'), cofins: det(i, 'COFINS') },

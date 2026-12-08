@@ -83,3 +83,40 @@ export const reportCsv = (r: RuleReport) => [
   [...RULE_FIELDS, 'itens', 'notas', 'ultimaEmissao', 'chaveExemplo'].join(';'),
   ...r.combos.map((c) => [...RULE_FIELDS.map((f) => c[f]), c.items, c.notes, c.lastIssued, `'${c.example}`].join(';')),
 ].join('\n');
+
+export interface StRetainedSource { code: string; name: string; ncm: string; gtin: string | null; unit: string; issued: string; key: string; perUnit: { base: number; pct: number; substitute: number; value: number; fcpPct: number } }
+
+/**
+ * ICMS-ST cobrado antes (CST 60 / CSOSN 500) por produto, a partir das notas emitidas: da nota MAIS RECENTE de cada código,
+ * valor do item ÷ quantidade = valor por unidade da nota. Itens sem base ou sem ICMS retido ficam de fora.
+ */
+/** O ICMS retido bate com base × (alíquota + FCP) − ICMS do substituto? (tolerância de 2%, mínimo 2 centavos por unidade) */
+export const stRetainedConsistent = (u: StRetainedSource['perUnit']) => Math.abs(u.base * (u.pct + u.fcpPct) / 100 - u.substitute - u.value) <= Math.max(0.02, u.value * 0.02);
+
+export function stRetainedFromXmls(xmls: Iterable<string>): Map<string, StRetainedSource> {
+  const out = new Map<string, StRetainedSource>();
+  const n = (v: unknown) => (str(v) === '' ? NaN : Number(v));
+  const per = (v: number, q: number) => Math.round((v / q) * 10000) / 10000;
+  for (const xml of xmls) {
+    let inf: Obj | undefined;
+    try { inf = /<!DOCTYPE|<!ENTITY/i.test(xml) ? undefined : ((parser.parse(xml) as Obj).nfeProc?.NFe ?? (parser.parse(xml) as Obj).NFe)?.infNFe; } catch { inf = undefined; }
+    if (!inf || str(inf.ide?.tpAmb) === '2') continue;
+    const issued = str(inf.ide?.dhEmi ?? inf.ide?.dEmi);
+    const key = str(inf['@_Id']).replace(/^NFe/i, '');
+    for (const d of (inf.det ?? []) as Obj[]) {
+      const p: Obj = d.prod ?? {}; const icms = group(d.imposto?.ICMS);
+      const code = str(p.cProd); const q = n(p.qCom);
+      const base = n(icms.vBCSTRet); const pct = n(icms.pST); const value = n(icms.vICMSSTRet);
+      // nota com o grupo zerado não serve de referência: vale a mais recente que trouxe valores
+      if (!code || !(q > 0) || !(base > 0 && pct > 0 && value > 0) || !['60', '500'].includes(str(icms.CST || icms.CSOSN))) continue;
+      const cur = out.get(code);
+      if (cur && cur.issued > issued) continue;
+      const ean = str(p.cEAN);
+      out.set(code, {
+        code, name: str(p.xProd), ncm: str(p.NCM), gtin: ean && ean.toUpperCase() !== 'SEM GTIN' ? ean : null, unit: str(p.uCom).toUpperCase(), issued, key,
+        perUnit: { base: per(base, q), pct, substitute: per(Number.isFinite(n(icms.vICMSSubstituto)) ? n(icms.vICMSSubstituto) : 0, q), value: per(value, q), fcpPct: Number.isFinite(n(icms.pFCPSTRet)) ? n(icms.pFCPSTRet) : 0 },
+      });
+    }
+  }
+  return out;
+}

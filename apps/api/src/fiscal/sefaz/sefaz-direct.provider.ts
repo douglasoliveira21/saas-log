@@ -57,7 +57,7 @@ export function toNfeInput(doc: OutgoingDocument, ctx: ProviderCtx): NfeInput {
     // IPI incluso no preço: o produto vai pelo líquido e o IPI soma de volta no vNF, que fica igual ao valor da venda.
     items: doc.items.map((i) => ({
       line: i.line, code: i.sku, gtin: null, description: i.description, ncm: i.ncm, cest: i.cest, cfop: i.cfop.trim(), unit: i.unit, quantity: i.quantity, total: Math.round((i.total - includedIpi(i, doc.model)) * 100) / 100,
-      icms: { origin: i.origin ?? 0, regime: e.regime === 3 ? 'NORMAL' : 'SN', code: i.icmsCode ?? '', base: i.tax?.icms.base, rate: i.tax?.icms.rate, amount: i.tax?.icms.amount },
+      icms: { origin: i.origin ?? 0, regime: e.regime === 3 ? 'NORMAL' : 'SN', code: i.icmsCode ?? '', base: i.tax?.icms.base, rate: i.tax?.icms.rate, amount: i.tax?.icms.amount, stRetained: i.stRetained },
       pis: { cst: i.pisCst ?? '', base: i.tax?.pis.base, rate: i.tax?.pis.rate, amount: i.tax?.pis.amount },
       cofins: { cst: i.cofinsCst ?? '', base: i.tax?.cofins.base, rate: i.tax?.cofins.rate, amount: i.tax?.cofins.amount },
       difal: i.difal,
@@ -107,6 +107,7 @@ export class SefazDirectProvider implements FiscalProvider {
       const icms = item.icmsCode?.trim() ?? '';
       if (simple && !/^\d{3}$/.test(icms)) out.push({ code: 'SEFAZ_ICMS_CSOSN', message: `${label}: ${icms ? `CST de ICMS ${icms} incompatível com o regime do emitente.` : 'CSOSN de ICMS ausente.'} Confira o CSOSN em Impostos → ICMS por Estado e na regra tributária da operação.` });
       if (isIcmsStCode(icms) && !/^\d{7}$/.test(item.cest ?? '')) out.push({ code: 'SEFAZ_CEST', message: `${label}: produto com substituição tributária precisa do CEST (7 dígitos) no cadastro. Preencha em Produtos e prepare a nota de novo.` });
+      if (isIcmsStCode(icms) && !item.stRetained) out.push({ severity: 'WARNING', code: 'SEFAZ_ST_RETIDO', message: `${label}: sem os valores do ICMS-ST cobrado antes (base, alíquota e ICMS retido). Preencha "ST retido" no cadastro do produto e prepare a nota de novo.` });
       if (!validNfeCfopFormat(item.cfop.trim())) out.push({ code: 'SEFAZ_CFOP', message: `${label}: informe um CFOP válido na regra tributária da operação.` });
       for (const [tax, cst] of [['PIS', item.pisCst], ['COFINS', item.cofinsCst]] as const) {
         if (!supportedContributionCst(cst?.trim() ?? '')) out.push({ code: `SEFAZ_${tax}_CST`, message: cst?.trim() ? `${label}: CST ${cst.trim()} de ${tax} inválido ou não suportado na emissão direta.` : `${label}: informe o CST de ${tax} na regra tributária da operação.` });

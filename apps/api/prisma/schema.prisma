@@ -515,6 +515,16 @@ model Product {
   cest             String?
   /// Origem fiscal padrão: 0 = nacional. Pode ser alterada manualmente quando aplicável.
   taxOrigin        Int?        @default(0) @map("tax_origin")
+  /// ICMS-ST cobrado antes (CST 60 / CSOSN 500), POR UNIDADE da nota: vai no grupo de ST retido. Vem da nota de compra.
+  stRetBase        Decimal?    @map("st_ret_base") @db.Decimal(14, 4)
+  /// Alíquota suportada pelo consumidor final (pST), em %.
+  stRetPct         Decimal?    @map("st_ret_pct") @db.Decimal(7, 4)
+  /// ICMS próprio do substituto, por unidade.
+  stRetSubstitute  Decimal?    @map("st_ret_substitute") @db.Decimal(14, 4)
+  /// ICMS-ST retido, por unidade.
+  stRetValue       Decimal?    @map("st_ret_value") @db.Decimal(14, 4)
+  /// FCP retido por ST, em % sobre a mesma base.
+  stRetFcpPct      Decimal?    @map("st_ret_fcp_pct") @db.Decimal(7, 4)
   taxUnit          String?     @map("tax_unit")
   taxGtin          String?     @map("tax_gtin")
   // Dados de anúncio (padrão de marketplace): título comercial, condição, garantia, código do fabricante e ficha técnica.

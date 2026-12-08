@@ -220,11 +220,19 @@ describe('Emissão direta na SEFAZ (MG) com servidor de teste: NF-e, NFC-e, canc
       expect(pend.status).toBe('PENDING_VALIDATION');
       expect(codes(pend, 'BLOCKING')).toContain('SEFAZ_CEST');
 
-      const p = (await prepare(A, await order(A, 'NFE', { ncm: '24022000', cest: '0400100' })).expect(200)).body;
+      expect(codes(await doc(A, (await prepare(A, await order(A, 'NFE', { ncm: '24022000', cest: '0400100' })).expect(200)).body.id), 'WARNING')).toContain('SEFAZ_ST_RETIDO');
+
+      const st = { stRetBase: 12, stRetPct: 25, stRetSubstitute: 1.056, stRetValue: 2.184, stRetFcpPct: 2 };
+      const p = (await prepare(A, await order(A, 'NFE', { ncm: '24022000', cest: '0400100', ...st })).expect(200)).body;
+      expect(codes(await doc(A, p.id))).not.toContain('SEFAZ_ST_RETIDO');
+      sefaz.calls.length = 0;
       expect((await transmit(A, p.id).expect(200)).body.status).toBe('AUTHORIZED');
+      // 3 unidades × valores por unidade
+      expect(posts()[0].body).toContain('<vBCSTRet>36.00</vBCSTRet><pST>25.0000</pST><vICMSSubstituto>3.17</vICMSSubstituto><vICMSSTRet>6.55</vICMSSTRet><vBCFCPSTRet>36.00</vBCFCPSTRet><pFCPSTRet>2.0000</pFCPSTRet><vFCPSTRet>0.72</vFCPSTRet>');
       expect(posts()[0].xsdErrors).toEqual([]);
       expect(posts()[0].body).toContain('<CEST>0400100</CEST><CFOP>6404</CFOP>');
-      expect(posts()[0].body).toContain('<ICMSSN500><orig>0</orig><CSOSN>500</CSOSN></ICMSSN500>');
+      expect(posts()[0].body).toContain('<ICMSSN500><orig>0</orig><CSOSN>500</CSOSN><vBCSTRet>');
+      expect(posts()[0].body).toContain('<vFCPSTRet>0.72</vFCPSTRet><vProd>'); // total da nota soma o FCP retido dos itens
 
       // produto comum segue a regra geral, sem CEST (mesmo que cadastrado)
       sefaz.calls.length = 0;

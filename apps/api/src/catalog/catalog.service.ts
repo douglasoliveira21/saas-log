@@ -117,7 +117,7 @@ export class CatalogService {
       await this.assertCategory(tx, ctx, dto.categoryId);
       const row = await tx.product.update({ where: { id }, data: { ...packRule(dto), attributes: dto.attributes as unknown as Prisma.InputJsonValue | undefined } }).catch((e) => conflict(e, 'Já existe um produto com este código de barras.'));
       // Preço/custo/fiscal são campos sensíveis: registramos o antes e o depois.
-      const sensitive = ['costPrice', 'extraCost', 'suggestedPrice', 'wholesalePrice', 'minPrice', 'ncm', 'cest', 'taxOrigin', 'taxGtin'] as const;
+      const sensitive = ['costPrice', 'extraCost', 'suggestedPrice', 'wholesalePrice', 'minPrice', 'ncm', 'cest', 'taxOrigin', 'taxGtin', 'stRetBase', 'stRetPct', 'stRetSubstitute', 'stRetValue', 'stRetFcpPct'] as const;
       const changes = sensitive
         .filter((k) => dto[k] !== undefined && String(dto[k]) !== String(current[k] ?? ''))
         .map((k) => ({ field: k, from: current[k]?.toString() ?? null, to: String(dto[k]) }));

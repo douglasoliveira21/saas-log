@@ -70,6 +70,12 @@ export class ProductFields {
   @IsOptional() @Matches(/^\d{8}$/, { message: 'NCM deve ter 8 dígitos.' }) ncm?: string;
   @IsOptional() @Matches(/^\d{7}$/, { message: 'CEST deve ter 7 dígitos.' }) cest?: string;
   @IsOptional() @IsInt() @Min(0) @Max(8) taxOrigin?: number;
+  /** ICMS-ST cobrado antes, por unidade (base, ICMS do substituto e ICMS retido) e alíquotas em %. */
+  @IsOptional() @IsNumber(money) @Min(0) stRetBase?: number;
+  @IsOptional() @IsNumber(money) @Min(0) @Max(100) stRetPct?: number;
+  @IsOptional() @IsNumber(money) @Min(0) stRetSubstitute?: number;
+  @IsOptional() @IsNumber(money) @Min(0) stRetValue?: number;
+  @IsOptional() @IsNumber(money) @Min(0) @Max(100) stRetFcpPct?: number;
   @IsOptional() @IsString() @Length(1, 6) taxUnit?: string;
   @IsOptional() @Matches(/^\d{8,14}$/, { message: 'GTIN tributário inválido.' }) taxGtin?: string;
 }
